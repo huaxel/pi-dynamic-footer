@@ -91,6 +91,12 @@ npm test
 npm run typecheck
 ```
 
+After a release, `npm run verify:published` downloads the tarball for the current
+version and compares it file by file against a local `npm pack`. Compare contents,
+not digests: the tarball is gzipped by whatever runs `npm publish` (the CI runner),
+so the same contents compress to different bytes and different shasums. A digest
+mismatch with identical contents is expected; a content mismatch is a real problem.
+
 ## Privacy
 
 Usage data stays in memory and is not written to disk. Only footer settings are stored under `~/.pi/agent/observability/` (or `$PI_CODING_AGENT_DIR/observability/`). Authenticated requests use fixed HTTPS provider endpoints.

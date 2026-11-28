@@ -7,7 +7,8 @@
   "scripts": {
     "pretest": "node ./tests/prepare-workspace-dependency.mjs",
     "test": "node --import ./tests/resolve-hook.mjs --test tests/*.test.ts",
-    "typecheck": "tsc --noEmit --strict --allowImportingTsExtensions --moduleResolution bundler --module esnext --target esnext --skipLibCheck index.ts observability.ts lib/quota-provider.ts lib/footer-engine/*.ts lib/settings/*.ts lib/storage/*.ts"
+    "typecheck": "tsc --noEmit --strict --allowImportingTsExtensions --moduleResolution bundler --module esnext --target esnext --skipLibCheck index.ts observability.ts lib/quota-provider.ts lib/footer-engine/*.ts lib/settings/*.ts lib/storage/*.ts",
+    "verify:published": "node scripts/verify-published-tarball.mjs"
   },
   "author": "Juan Benjumea",
   "keywords": [
@@ -22,7 +23,7 @@
   ],
   "repository": {
     "type": "git",
-    "url": "https://github.com/huaxel/pi-dynamic-footer"
+    "url": "git+https://github.com/huaxel/pi-dynamic-footer.git"
   },
   "bugs": {
     "url": "https://github.com/huaxel/pi-dynamic-footer/issues"
