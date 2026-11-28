@@ -1,6 +1,22 @@
 import { SEGMENT_METADATA, ZONE_VALUE_OPTIONS } from "./metadata.js";
 import type { SettingsConfig, SettingsListItem } from "./types.js";
 
+/**
+ * Picker options that include the stored value.
+ *
+ * `SettingsList` cycles with `values.indexOf(currentValue)`, so a threshold the
+ * list does not contain (hand-edited, or written by an older version) resolves to
+ * -1 and the first keypress replaces it with the list minimum. Keeping the stored
+ * value in the list makes Enter move to a neighbouring threshold instead of
+ * jumping to the floor. Clamping cannot produce an unlisted value: both zones
+ * keep the last value they shared, and each list already spans the other's range.
+ */
+function zoneValues(current: number, options: string[]): string[] {
+  const value = String(current);
+  if (options.includes(value)) return [...options];
+  return [...options, value].sort((a, b) => Number(a) - Number(b));
+}
+
 export function toSettingsListItems(config: SettingsConfig): SettingsListItem[] {
   const items: SettingsListItem[] = [
     {
@@ -36,14 +52,14 @@ export function toSettingsListItems(config: SettingsConfig): SettingsListItem[] 
       label: "Expert Zone Threshold",
       description: "Context usage % at or below which the bar is green; above it turns yellow (0-100)",
       currentValue: `${config.contextZones.expert}`,
-      values: ZONE_VALUE_OPTIONS.expert,
+      values: zoneValues(config.contextZones.expert, ZONE_VALUE_OPTIONS.expert),
     },
     {
       id: "warningZone",
       label: "Warning Zone Threshold",
       description: "Context usage % at or below which the bar is yellow; above it turns red (0-100)",
       currentValue: `${config.contextZones.warning}`,
-      values: ZONE_VALUE_OPTIONS.warning,
+      values: zoneValues(config.contextZones.warning, ZONE_VALUE_OPTIONS.warning),
     },
   );
 

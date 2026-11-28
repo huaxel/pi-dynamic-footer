@@ -125,11 +125,21 @@ export function updateSetting(
       break;
     }
     case "expertZone": {
+      const previousWarning = next.contextZones.warning;
       next = setZone(next, "expert", parseInt(value, 10));
+      // setZone clamps the sibling threshold; report it so the settings row for
+      // `warningZone` shows the value that was actually saved.
+      if (next.contextZones.warning !== previousWarning) {
+        derivedUpdates.push({ id: "warningZone", value: String(next.contextZones.warning) });
+      }
       break;
     }
     case "warningZone": {
+      const previousExpert = next.contextZones.expert;
       next = setZone(next, "warning", parseInt(value, 10));
+      if (next.contextZones.expert !== previousExpert) {
+        derivedUpdates.push({ id: "expertZone", value: String(next.contextZones.expert) });
+      }
       break;
     }
   }
