@@ -1,16 +1,35 @@
-import { existsSync, lstatSync, mkdirSync, readdirSync, rmSync, statSync, symlinkSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 
+const WORKSPACE_PACKAGE = "@juanbenjumea/pi-provider-usage-fetcher";
 const packageDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const dependencyDir = join(packageDir, "..", "opencode-go-usage");
-const dependencyManifest = join(dependencyDir, "package.json");
-const dependencyEntry = join(dependencyDir, "dist", "index.js");
 
+// The fetcher's source checkout may be a sibling directory. Match it by the
+// package name it declares, not by a directory name that renaming can break.
+function findWorkspaceDependency() {
+  for (const entry of readdirSync(join(packageDir, ".."), { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const dir = join(packageDir, "..", entry.name);
+    const manifest = join(dir, "package.json");
+    if (!existsSync(manifest)) continue;
+    try {
+      if (JSON.parse(readFileSync(manifest, "utf8")).name === WORKSPACE_PACKAGE) return dir;
+    } catch {
+      // Ignore unreadable siblings.
+    }
+  }
+  return null;
+}
+
+const dependencyDir = findWorkspaceDependency();
 // Published installs already contain the dependency's dist/ directory. This
 // only builds the sibling source package when running inside this monorepo.
-if (!existsSync(dependencyManifest)) process.exit(0);
+if (!dependencyDir) process.exit(0);
+
+const dependencyManifest = join(dependencyDir, "package.json");
+const dependencyEntry = join(dependencyDir, "dist", "index.js");
 
 // Ensure node_modules points to the workspace sibling when running in the monorepo.
 const targetDir = join(packageDir, "node_modules", "@juanbenjumea", "pi-provider-usage-fetcher");
