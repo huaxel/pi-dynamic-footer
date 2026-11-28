@@ -11,7 +11,7 @@ import { applyPreset, createDefaultSettings, setZone, updateSetting, validateSet
 import { createFileBackend } from "../lib/storage/file-backend.js";
 import { createMemoryBackend } from "../lib/storage/memory-backend.js";
 import { createStorage, getAgentDir, getDefaultObservabilityDir } from "../lib/storage/index.js";
-import { createMemorySettingsStorage, createSettingsManager, toSettingsListItems } from "../lib/settings/index.js";
+import { createMemorySettingsStorage, createSettingsManager, loadSettings, toSettingsListItems } from "../lib/settings/index.js";
 import {
   clampPercent,
   formatResetTime,
@@ -109,6 +109,64 @@ test("a corrupt settings file is preserved before defaults replace it", async ()
   const backups = [...files.keys()].filter((key) => key.startsWith("settings.corrupt-"));
   assert.equal(backups.length, 1, "the unparseable file is preserved");
   assert.equal(files.get(backups[0]!), '{not json');
+});
+
+test("a corrupt settings file reports the backup holding the original bytes", async () => {
+  const files = new Map<string, string>([["settings.json", '{"preset": ']]);
+  const reported: Array<string | null> = [];
+  const store = createStorage(createMemoryBackend(files)).json<{ a: number }>("settings", {
+    defaults: { a: 1 },
+    onCorrupt: (backup) => reported.push(backup),
+  });
+
+  assert.deepEqual(await store.load(), { a: 1 });
+  assert.equal(reported.length, 1, "the reset is reported exactly once");
+  const backup = reported[0];
+  assert.ok(backup, "the report names the copy so the user can find it");
+  assert.equal(files.get(backup), '{"preset": ');
+});
+
+test("a corrupt file that cannot be copied is still reported, with a null backup", async () => {
+  const backend = createMemoryBackend(new Map([["settings.json", "{broken"]]));
+  const readOnly = {
+    ...backend,
+    write: async () => {
+      throw new Error("read-only volume");
+    },
+  };
+  const reported: Array<string | null> = [];
+  const store = createStorage(readOnly).json<{ a: number }>("settings", {
+    defaults: { a: 1 },
+    onCorrupt: (backup) => reported.push(backup),
+  });
+
+  assert.deepEqual(await store.load(), { a: 1 });
+  assert.deepEqual(reported, [null], "the reset is reported even without a copy");
+});
+
+test("a throwing corruption handler cannot break the settings load", async () => {
+  const files = new Map<string, string>([["settings.json", "{broken"]]);
+  const store = createStorage(createMemoryBackend(files)).json<{ a: number }>("settings", {
+    defaults: { a: 1 },
+    onCorrupt: () => {
+      throw new Error("no UI available");
+    },
+  });
+
+  assert.deepEqual(await store.load(), { a: 1 });
+});
+
+test("loadSettings forwards the corruption report to its caller", async () => {
+  const files = new Map<string, string>([["settings.json", "{broken"]]);
+  const reported: Array<string | null> = [];
+
+  const settings = await loadSettings(createStorage(createMemoryBackend(files)), {
+    onCorrupt: (backup) => reported.push(backup),
+  });
+
+  assert.equal(settings.preset, createDefaultSettings().preset);
+  assert.equal(reported.length, 1);
+  assert.ok(reported[0], "the backup name reaches the caller");
 });
 
 test("file storage preserves concurrent appends and zero trimming", async () => {

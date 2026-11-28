@@ -21,9 +21,15 @@ export function createMemorySettingsStorage(): Storage {
   return createStorage(backend);
 }
 
-export async function loadSettings(storage: Storage): Promise<SettingsConfig> {
+export async function loadSettings(
+  storage: Storage,
+  options?: { onCorrupt?: (backupName: string | null) => void },
+): Promise<SettingsConfig> {
   const defaults = migrateSettings(undefined);
-  const store = storage.json<SettingsConfig>("settings", { defaults });
+  const store = storage.json<SettingsConfig>("settings", {
+    defaults,
+    onCorrupt: options?.onCorrupt,
+  });
   return migrateSettings(await store.load());
 }
 

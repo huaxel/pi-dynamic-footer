@@ -5,15 +5,15 @@ import { createFileBackend, type FileBackendOptions } from "./file-backend.js";
 import { createJsonStore } from "./json-store.js";
 import { createJsonlStore } from "./jsonl-store.js";
 import { createMemoryBackend } from "./memory-backend.js";
-import type { RawBackend, Storage } from "./types.js";
+import type { JsonStoreOptions, RawBackend, Storage } from "./types.js";
 
 export { createFileBackend, type FileBackendOptions } from "./file-backend.js";
 export { createMemoryBackend } from "./memory-backend.js";
-export type { JsonStore, JsonlStore, RawBackend, Storage } from "./types.js";
+export type { JsonStore, JsonStoreOptions, JsonlStore, RawBackend, Storage } from "./types.js";
 
 export function createStorage(backend: RawBackend): Storage {
   return {
-    json<T>(name: string, options?: { defaults?: T }) {
+    json<T>(name: string, options?: JsonStoreOptions<T>) {
       return createJsonStore(backend, name, options);
     },
     jsonl(name: string) {

@@ -306,7 +306,17 @@ export default function (pi: ExtensionAPI) {
     state.fastModeEnabled = false;
     state.serviceTier = null;
     try {
-      state.settings = await loadSettings(storage);
+      state.settings = await loadSettings(storage, {
+        // Defaults are returned rather than thrown, so this is the only place a
+        // reset can be reported instead of happening quietly.
+        onCorrupt: (backup) => {
+          if (!ctx.hasUI) return;
+          const where = backup
+            ? `original kept as ${backup}`
+            : "original could not be preserved";
+          ctx.ui.notify(`Footer settings were unreadable; using defaults (${where})`, "warning");
+        },
+      });
     } catch {
       state.settings = createDefaultSettings();
       if (ctx.hasUI) ctx.ui.notify("Observability settings unavailable; using defaults", "warning");

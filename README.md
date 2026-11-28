@@ -95,6 +95,8 @@ npm run typecheck
 
 Usage data stays in memory and is not written to disk. Only footer settings are stored under `~/.pi/agent/observability/` (or `$PI_CODING_AGENT_DIR/observability/`). Authenticated requests use fixed HTTPS provider endpoints.
 
+If `settings.json` cannot be parsed, the footer starts on defaults and tells you at session start; the unreadable file is copied to `settings.corrupt-<epoch>.json` beside it, so a mistyped edit stays recoverable.
+
 ## License
 
 MIT
