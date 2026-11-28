@@ -22,6 +22,7 @@ export const DEFAULT_SETTINGS: SettingsConfig = {
   },
   contextZones: { expert: 70, warning: 85 },
   showFullPath: false,
+  footerEnabled: true,
 };
 
 export const PRESETS: Record<PresetName, Partial<Record<SegmentKey, boolean>>> = {

@@ -63,8 +63,11 @@ export function validateSettings(raw: unknown): SettingsConfig {
   const showFullPath = typeof r.showFullPath === "boolean"
     ? r.showFullPath
     : DEFAULT_SETTINGS.showFullPath;
+  const footerEnabled = typeof r.footerEnabled === "boolean"
+    ? r.footerEnabled
+    : DEFAULT_SETTINGS.footerEnabled;
 
-  return { version: 1, preset, segments, contextZones, showFullPath };
+  return { version: 1, preset, segments, contextZones, showFullPath, footerEnabled };
 }
 
 export function migrateSettings(raw: unknown): SettingsConfig {

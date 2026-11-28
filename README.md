@@ -13,7 +13,7 @@ pi install npm:@juanbenjumea/pi-dynamic-footer
 | Command | Action |
 |---|---|
 | `/footer` or `/footer menu` | Open the footer action menu |
-| `/footer toggle` | Show or hide the footer |
+| `/footer toggle` | Show or hide the footer (remembered across sessions) |
 | `/footer path` | Toggle folder name or full path |
 | `/footer settings` | Configure segments, presets, and context zones |
 

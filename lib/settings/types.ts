@@ -24,6 +24,8 @@ export interface SettingsConfig {
   contextZones: { expert: number; warning: number };
   /** Show the abbreviated home-relative full path instead of the basename. */
   showFullPath?: boolean;
+  /** Whether the observability footer is installed at session start. */
+  footerEnabled?: boolean;
 }
 
 export interface SettingsListItem {

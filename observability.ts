@@ -328,6 +328,8 @@ export default function (pi: ExtensionAPI) {
       state.settings = { ...state.settings, showFullPath: true };
     }
 
+    state.footerEnabled = state.settings.footerEnabled !== false;
+
     if (state.footerEnabled && ctx.mode === "tui") {
       setupFooter(ctx);
     }
@@ -680,6 +682,14 @@ export default function (pi: ExtensionAPI) {
   async function handleToggle(_args: string, ctx: ExtensionCommandContext): Promise<void> {
       if (ctx.mode !== "tui") return;
       state.footerEnabled = !state.footerEnabled;
+      // Persist before reporting: the toggle already happened, so a failed save
+      // must not look like the command did nothing.
+      state.settings = { ...state.settings, footerEnabled: state.footerEnabled };
+      try {
+        await saveSettings(state.settings, storage);
+      } catch {
+        ctx.ui.notify("Could not save footer visibility setting", "warning");
+      }
       if (state.footerEnabled) {
         setupFooter(ctx);
         ctx.ui.notify("Observability footer enabled", "info");

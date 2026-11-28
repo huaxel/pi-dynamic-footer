@@ -11,7 +11,7 @@ import { applyPreset, createDefaultSettings, setZone, updateSetting, validateSet
 import { createFileBackend } from "../lib/storage/file-backend.js";
 import { createMemoryBackend } from "../lib/storage/memory-backend.js";
 import { createStorage, getAgentDir, getDefaultObservabilityDir } from "../lib/storage/index.js";
-import { createMemorySettingsStorage, createSettingsManager, loadSettings, toSettingsListItems } from "../lib/settings/index.js";
+import { createMemorySettingsStorage, createSettingsManager, loadSettings, saveSettings, toSettingsListItems } from "../lib/settings/index.js";
 import {
   clampPercent,
   formatResetTime,
@@ -471,6 +471,17 @@ test("settings manager persists changes through storage", async () => {
   assert.equal(reloaded.getConfig().contextZones.warning, 90);
 });
 
+test("footer visibility survives a restart once toggled off", async () => {
+  const storage = createMemorySettingsStorage();
+  const settings = await loadSettings(storage);
+  assert.equal(settings.footerEnabled, true, "the footer is installed by default");
+
+  await saveSettings({ ...settings, footerEnabled: false }, storage);
+
+  const reloaded = await loadSettings(storage);
+  assert.equal(reloaded.footerEnabled, false, "a disabled footer stays disabled");
+});
+
 test("provider segment shows the provider name and hides when unknown", () => {
   const theme = { fg: (_color: string, text: string) => text } as never;
   const shown = builtinRenderers.provider!({ provider: "commandcode", theme } as never);
@@ -748,6 +759,12 @@ test("validateSettings rejects unknown presets and falls back to standard", () =
   });
   assert.equal(cfg.preset, "standard");
   assert.equal(cfg.showFullPath, false);
+});
+
+test("validateSettings keeps a boolean footerEnabled and defaults anything else", () => {
+  assert.equal(validateSettings({ footerEnabled: false }).footerEnabled, false);
+  assert.equal(validateSettings({ footerEnabled: "nope" }).footerEnabled, true);
+  assert.equal(validateSettings({}).footerEnabled, true);
 });
 
 /* ───── agent dir resolution ───── */
