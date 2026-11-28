@@ -76,7 +76,8 @@ the active provider alone.
 Detection cannot see credentials that live outside the auth store (Grok's CLI
 login, Gemini OAuth files, web sessions), and a detected provider whose fetch
 fails is dropped: an automatic guess should cost nothing when it is wrong. An
-explicitly listed provider keeps its error, so a missing bar is never ambiguous.
+explicitly listed provider keeps its error — a name the fetcher does not
+recognize shows `unknown provider` — so a missing bar is never ambiguous.
 
 Each window keeps its own label (`mistral Vibe━──45%`), and a provider whose
 fetch fails shows the error (`mistral HTTP 401`) instead of a blank segment. A

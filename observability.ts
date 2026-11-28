@@ -156,9 +156,10 @@ export default function (pi: ExtensionAPI) {
   /**
    * Providers to track in addition to the active model's own.
    *
-   * Default: every provider pi holds a credential for, discovered from the auth
-   * store, so a second allowance shows up without configuration.
-   * PI_OBS_USAGE_PROVIDERS overrides that (`mistral,grok`) and `none` opts out.
+   * Default: nothing extra. The footer reports the meter the session is
+   * actually spending, so other allowances only appear when asked for.
+   * PI_OBS_USAGE_PROVIDERS names them (`mistral,grok`), `auto` adds every
+   * provider pi holds a credential for, and `none` opts out.
    */
   function extraUsageProviders(activeProvider: string | null): string[] {
     return resolveExtraUsageProviders(
@@ -191,14 +192,64 @@ export default function (pi: ExtensionAPI) {
     }
   }
 
-  async function refreshQuota(ctx: ExtensionContext): Promise<void> {
+  /**
+   * Fold settled extra-provider fetches into a renderable list.
+   *
+   * An explicit list is a request, so its failures stay visible: a snapshot
+   * that failed keeps the last good reading, and a provider the fetcher does
+   * not know becomes an error bar rather than vanishing. Automatic detection
+   * is a guess, so its failures are dropped.
+   */
+  function applyExtraResults(
+    providers: readonly string[],
+    settled: readonly PromiseSettledResult<QuotaSnapshot | null>[],
+  ): void {
+    const explicit = extrasRequestedExplicitly();
+    const snapshots: QuotaSnapshot[] = [];
+    settled.forEach((result, index) => {
+      const key = providers[index] ?? "quota";
+      let snapshot = result.status === "fulfilled" ? result.value : null;
+      if (!snapshot) {
+        // Unknown or unmetered provider. Silence is only correct when the user
+        // did not name it; otherwise it would hide a typo.
+        if (!explicit) return;
+        snapshot = {
+          provider: key,
+          windows: [],
+          error: "unknown provider",
+          fetchedAt: Date.now(),
+        };
+      } else if (!snapshot.error) {
+        lastGoodExtras.set(snapshot.provider, snapshot);
+      } else {
+        // A refresh that fails should not make a bar that was there a moment
+        // ago disappear: hold the last good reading until a newer one lands.
+        snapshot = lastGoodExtras.get(snapshot.provider) ?? snapshot;
+      }
+      snapshots.push(snapshot);
+    });
+    state.extraQuotaUsage = visibleExtraUsage(snapshots, explicit);
+  }
+
+  async function refreshQuota(
+    ctx: ExtensionContext,
+    options: { force?: boolean } = {},
+  ): Promise<void> {
     const provider = ctx.model?.provider;
+    const force = options.force === true;
     const epoch = ++quotaEpoch;
-    // Keep the previous snapshot visible while the new one is in flight so a
-    // periodic refresh doesn't blank the bars; the epoch guard below ensures a
-    // stale fetch can't overwrite a newer one.
+
     if (!provider) {
+      // No active model means no active-provider bar, but explicitly configured
+      // extras are still worth fetching.
       state.quotaUsage = null;
+      const extras = extraUsageProviders(null);
+      if (extras.length === 0) {
+        state.extraQuotaUsage = [];
+      } else {
+        const settled = await Promise.allSettled(extras.map((key) => fetchQuota(key, { force })));
+        if (epoch === quotaEpoch) applyExtraResults(extras, settled);
+      }
       requestFooterRender();
       return;
     }
@@ -215,10 +266,10 @@ export default function (pi: ExtensionAPI) {
     }
 
     const extras = extraUsageProviders(provider);
-    const extraResults = Promise.allSettled(extras.map((key) => fetchQuota(key, {})));
+    const extraResults = Promise.allSettled(extras.map((key) => fetchQuota(key, { force })));
 
     try {
-      const snapshot = await fetchQuota(provider, { apiKey });
+      const snapshot = await fetchQuota(provider, { apiKey, force });
       if (epoch === quotaEpoch) state.quotaUsage = snapshot;
     } catch (error) {
       // Keep the failure visible: a blank segment cannot be told apart from a
@@ -234,21 +285,7 @@ export default function (pi: ExtensionAPI) {
     }
 
     const settled = await extraResults;
-    if (epoch === quotaEpoch) {
-      const snapshots = settled
-        .map((result) => (result.status === "fulfilled" ? result.value : null))
-        .filter((snapshot): snapshot is QuotaSnapshot => snapshot !== null)
-        // A refresh that fails should not make a bar that was there a moment
-        // ago disappear: hold the last good reading until a newer one lands.
-        .map((snapshot) => {
-          if (!snapshot.error) {
-            lastGoodExtras.set(snapshot.provider, snapshot);
-            return snapshot;
-          }
-          return lastGoodExtras.get(snapshot.provider) ?? snapshot;
-        });
-      state.extraQuotaUsage = visibleExtraUsage(snapshots, extrasRequestedExplicitly());
-    }
+    if (epoch === quotaEpoch) applyExtraResults(extras, settled);
     requestFooterRender();
   }
 
@@ -390,7 +427,7 @@ export default function (pi: ExtensionAPI) {
     state.currentTurnStartTime = null;
     state.currentTurnFirstTokenTime = null;
     state.currentTurnUpdateCount = 0;
-
+    state.currentTurnOutputTokens = 0;
   });
 
   pi.on("agent_end", async (event, ctx) => {
@@ -439,9 +476,10 @@ export default function (pi: ExtensionAPI) {
   function setupFooter(ctx: ExtensionContext) {
     ctx.ui.setFooter((tui, theme, footerData) => {
       requestFooterRender = () => tui.requestRender();
+      let disposed = false;
       // Register re-fetch callback for failover account rotation.
       const unregisterQuotaRefresh = registerOpencodeGoRefresh(() => {
-        void refreshQuota(ctx).finally(() => tui.requestRender());
+        void refreshQuota(ctx, { force: true }).finally(() => tui.requestRender());
       });
       let diffAdded = 0;
       let diffRemoved = 0;
@@ -449,13 +487,16 @@ export default function (pi: ExtensionAPI) {
 
       let diffRefreshInFlight = false;
       async function refreshDiff() {
-        if (diffRefreshInFlight) return;
+        if (diffRefreshInFlight || disposed) return;
         diffRefreshInFlight = true;
         try {
           const [diffResult, statusResult] = await Promise.all([
-            pi.exec("git", ["diff", "HEAD", "--numstat"], { cwd: ctx.cwd }),
+            // Bounded: a huge worktree or a stalled filesystem must not wedge
+            // the refresh loop for the rest of the session.
+            pi.exec("git", ["diff", "HEAD", "--numstat"], { cwd: ctx.cwd, timeout: 3_000 }),
             pi.exec("git", ["status", "--porcelain=v1", "--untracked-files=all"], {
               cwd: ctx.cwd,
+              timeout: 3_000,
             }),
           ]);
           let added = 0;
@@ -471,16 +512,23 @@ export default function (pi: ExtensionAPI) {
               }
             }
           }
+          const dirty = statusResult.code === 0 && statusResult.stdout.trim().length > 0;
+          // Only redraw when git state actually moved: the 5s poll is otherwise
+          // a no-op render on an idle session.
+          const changed = added !== diffAdded || removed !== diffRemoved || dirty !== gitDirty;
           diffAdded = added;
           diffRemoved = removed;
-          gitDirty = statusResult.code === 0 && statusResult.stdout.trim().length > 0;
+          gitDirty = dirty;
+          if (changed && !disposed) tui.requestRender();
         } catch {
-          diffAdded = 0;
-          diffRemoved = 0;
-          gitDirty = false;
+          if (diffAdded !== 0 || diffRemoved !== 0 || gitDirty) {
+            diffAdded = 0;
+            diffRemoved = 0;
+            gitDirty = false;
+            if (!disposed) tui.requestRender();
+          }
         } finally {
           diffRefreshInFlight = false;
-          tui.requestRender();
         }
       }
 
@@ -494,13 +542,16 @@ export default function (pi: ExtensionAPI) {
         void refreshDiff();
       }, 5_000);
 
-      // Periodic quota refresh every 5 minutes (fetchQuota handles its own cache)
+      // Periodic quota refresh every 5 minutes. The fetch bypasses the cache so
+      // the tick always observes a fresh reading instead of the snapshot a
+      // previous request left behind.
       const quotaTimer = setInterval(() => {
-        void refreshQuota(ctx).finally(() => tui.requestRender());
+        void refreshQuota(ctx, { force: true }).finally(() => tui.requestRender());
       }, 5 * 60 * 1000);
 
       return {
         dispose() {
+          disposed = true;
           unregisterQuotaRefresh();
           unsubBranch();
           clearInterval(timer);

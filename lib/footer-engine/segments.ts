@@ -63,19 +63,29 @@ function quotaColor(usedPercent: number): ThemeColor | null {
   return null;
 }
 
-function renderUsageBar(usedPercent: number, barWidth: number, theme: FooterInput["theme"]): string {
+/** Severity color for quota windows; context usage passes its own zones instead. */
+function quotaBarColor(percent: number): ThemeColor {
+  if (percent >= 92) return "error";
+  if (percent >= 85) return "warning";
+  return "success";
+}
+
+function renderUsageBar(
+  usedPercent: number,
+  barWidth: number,
+  theme: FooterInput["theme"],
+  colorFor: (percent: number) => ThemeColor = quotaBarColor,
+): string {
   const safePercent = Number.isFinite(usedPercent) ? usedPercent : 0;
   const safeWidth = Math.max(0, Math.floor(barWidth));
   const clamped = Math.max(0, Math.min(100, safePercent));
   const filled = Math.round((clamped / 100) * safeWidth);
   const empty = safeWidth - filled;
 
-  let color: ThemeColor;
-  if (clamped >= 92) color = "error";
-  else if (clamped >= 85) color = "warning";
-  else color = "success";
-
-  return theme.fg(color, BAR_FILLED.repeat(filled)) + theme.fg("dim", BAR_EMPTY.repeat(empty));
+  return (
+    theme.fg(colorFor(clamped), BAR_FILLED.repeat(filled)) +
+    theme.fg("dim", BAR_EMPTY.repeat(empty))
+  );
 }
 
 function renderUsageWindow(
@@ -189,24 +199,33 @@ export const builtinRenderers: Record<string, SegmentRenderer> = {
     if (!Number.isFinite(max) || max <= 0) return "";
     const pct = Math.min(100, Math.max(0, Math.round((tokens / max) * 100)));
 
-    let text = "c";
+    const zone = contextUsageColor(
+      pct,
+      settings.contextZones.expert,
+      settings.contextZones.warning,
+    );
+    // Each part is colored on its own: `theme.fg` terminates with a foreground
+    // reset, so wrapping a string that already contains styled sub-segments
+    // would strip the color from everything after the bar.
+    const paint = (text: string) => theme.fg(zone, text);
+
+    let text = paint("c");
 
     if (settings.segments.contextProgress) {
-      text += renderUsageBar(pct, 4, theme);
+      // The bar follows the configured zones, not the quota bars' fixed
+      // thresholds, so it changes severity exactly when the gauge text does.
+      text += renderUsageBar(pct, 4, theme, () => zone);
     }
 
     if (settings.segments.contextPercentage) {
-      text += `${pct}%`;
+      text += paint(`${pct}%`);
     }
 
     if (settings.segments.contextNumbers) {
-      text += ` ${fmtTokens(tokens)}/${fmtTokens(max)}`;
+      text += paint(` ${fmtTokens(tokens)}/${fmtTokens(max)}`);
     }
 
-    return theme.fg(
-      contextUsageColor(pct, settings.contextZones.expert, settings.contextZones.warning),
-      text,
-    );
+    return text;
   },
 
   tokens(input) {

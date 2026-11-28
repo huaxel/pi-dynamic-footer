@@ -120,6 +120,49 @@ test("fetchQuota delegates Umans usage fetching to shared package", async () => 
   assert.equal(snapshot!.windows[1]!.usedPercent, 20);
 });
 
+test("a failed fetch is not cached, so the next refresh retries", async () => {
+  let attempts = 0;
+  const flaky: typeof fetch = async () => {
+    attempts += 1;
+    if (attempts === 1) return new Response("upstream down", { status: 500 });
+    return Response.json({
+      limits: { requests: { limit: 1000 }, concurrency: { limit: 10 } },
+      usage: { requests_in_window: 250, concurrent_sessions: 2 },
+    });
+  };
+
+  const failed = await fetchQuota("umans", { apiKey: "umans-retry-token", fetchImpl: flaky });
+  assert.ok(failed?.error, "the first attempt surfaces the failure");
+  assert.equal(attempts, 1);
+
+  // Caching a failure would pin a timeout or a throttled endpoint for a full
+  // TTL, so the retry must reach the network again.
+  const recovered = await fetchQuota("umans", { apiKey: "umans-retry-token", fetchImpl: flaky });
+  assert.equal(attempts, 2, "the failure was not served from the cache");
+  assert.equal(recovered?.error, undefined);
+  assert.equal(recovered!.windows[0]!.usedPercent, 25);
+});
+
+test("a successful snapshot is cached unless the refresh forces it", async () => {
+  let attempts = 0;
+  const counting: typeof fetch = async () => {
+    attempts += 1;
+    return Response.json({
+      limits: { requests: { limit: 1000 }, concurrency: { limit: 10 } },
+      usage: { requests_in_window: 250, concurrent_sessions: 2 },
+    });
+  };
+
+  await fetchQuota("umans", { apiKey: "umans-cache-token", fetchImpl: counting });
+  await fetchQuota("umans", { apiKey: "umans-cache-token", fetchImpl: counting });
+  assert.equal(attempts, 1, "the second read is served from the cache");
+
+  // The periodic timer forces, so a tick never reads a snapshot written moments
+  // earlier and the effective refresh interval stays 5 minutes.
+  await fetchQuota("umans", { apiKey: "umans-cache-token", fetchImpl: counting, force: true });
+  assert.equal(attempts, 2, "force bypasses the cache");
+});
+
 test("fetchQuota delegates Copilot usage fetching to shared package", async () => {
   const mockFetch: typeof fetch = async (input) => {
     assert.match(String(input), /api\.github\.com\/copilot_internal\/user/);

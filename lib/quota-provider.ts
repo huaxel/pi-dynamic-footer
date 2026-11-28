@@ -35,6 +35,17 @@ import {
 import { readOpencodeGoQuotaState } from "./opencode-go-integration.ts";
 
 export type { QuotaWindow, QuotaSnapshot, QuotaFetchOptions };
+
+/**
+ * Fetch options owned by the footer, on top of the shared fetcher's.
+ */
+export interface FooterQuotaFetchOptions extends QuotaFetchOptions {
+  /**
+   * Bypass the read cache. The periodic refresh uses it so a tick never reads a
+   * snapshot written moments earlier by a shorter-lived timer.
+   */
+  force?: boolean;
+}
 export {
   detectProvider,
   fetchProviderUsage,
@@ -162,11 +173,6 @@ function evictStaleCache(): void {
 }
 
 /**
- * Resolve `PI_OBS_USAGE_PROVIDERS` into provider keys, dropping blanks, aliases
- * that resolve to the active provider, and duplicates. Kept pure and exported so
- * the parsing is testable without an extension runtime.
- */
-/**
  * Canonical providers pi has a stored credential for, so the footer can show
  * allowances the session is not currently using without any configuration.
  *
@@ -199,15 +205,6 @@ function hasStoredCredential(entry: unknown): boolean {
 }
 
 /**
- * Providers to render after the active one.
- *
- * The footer reports the selected model's provider: that is the meter the
- * session is spending, and it is the only one shown by default. `auto` adds
- * every provider pi holds a credential for, an explicit list adds exactly
- * those (unknown ids included, so a typo surfaces as a fetcher error), and
- * `none` is the same as leaving it unset.
- */
-/**
  * Extras to render.
  *
  * Automatic detection is a guess, so a detected provider whose fetch fails (an
@@ -222,6 +219,18 @@ export function visibleExtraUsage(
   return explicit ? [...snapshots] : snapshots.filter((snapshot) => !snapshot.error);
 }
 
+/**
+ * Providers to render after the active one, resolved from
+ * `PI_OBS_USAGE_PROVIDERS` into provider keys: blanks, aliases that resolve to
+ * the active provider, and duplicates are dropped.
+ *
+ * The footer reports the selected model's provider: that is the meter the
+ * session is spending, and it is the only one shown by default. `auto` adds
+ * every provider pi holds a credential for, an explicit list adds exactly
+ * those (unknown ids included, so a typo surfaces as a fetcher error), and
+ * `none` is the same as leaving it unset. Kept pure and exported so the parsing
+ * is testable without an extension runtime.
+ */
 export function resolveExtraUsageProviders(
   raw: string | undefined,
   activeProvider: string | null,
@@ -250,7 +259,7 @@ export function resolveExtraUsageProviders(
   return resolved;
 }
 
-export async function fetchQuota(piProvider: string, options: QuotaFetchOptions = {}): Promise<QuotaSnapshot | null> {
+export async function fetchQuota(piProvider: string, options: FooterQuotaFetchOptions = {}): Promise<QuotaSnapshot | null> {
   const key = detectProvider(piProvider);
   if (!key) return null;
 
@@ -260,7 +269,7 @@ export async function fetchQuota(piProvider: string, options: QuotaFetchOptions 
   const cacheKey = options.apiKey
     ? `${key}:${createHash("sha256").update(options.apiKey).digest("hex").slice(0, 16)}`
     : null;
-  const cached = cacheKey ? cache.get(cacheKey) : undefined;
+  const cached = cacheKey && !options.force ? cache.get(cacheKey) : undefined;
   if (cached && Date.now() - cached.fetchedAt < CACHE_TTL) return cached;
 
   evictStaleCache();
@@ -283,7 +292,9 @@ export async function fetchQuota(piProvider: string, options: QuotaFetchOptions 
 
   if (!result) return null;
 
-  if (cacheKey) {
+  // A failure is not a reading: caching it would pin a timeout or a throttled
+  // endpoint for a full TTL, so the next refresh retries instead.
+  if (cacheKey && !result.error) {
     cache.set(cacheKey, result);
     evictStaleCache();
   }

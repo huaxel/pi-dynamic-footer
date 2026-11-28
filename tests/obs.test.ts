@@ -10,16 +10,16 @@ import { builtinRenderers } from "../lib/footer-engine/segments.js";
 import { applyPreset, createDefaultSettings, setZone, updateSetting, validateSettings } from "../lib/settings/domain.js";
 import { createFileBackend } from "../lib/storage/file-backend.js";
 import { createMemoryBackend } from "../lib/storage/memory-backend.js";
-import { getAgentDir, getDefaultObservabilityDir } from "../lib/storage/index.js";
-import { createMemorySettingsStorage, createSettingsManager } from "../lib/settings/index.js";
-import { resolveAuthValue } from "@juanbenjumea/pi-provider-usage-fetcher";
-import { parseOpenCodeGoDashboard } from "@juanbenjumea/pi-provider-usage-fetcher/lib/dashboard.ts";
+import { createStorage, getAgentDir, getDefaultObservabilityDir } from "../lib/storage/index.js";
+import { createMemorySettingsStorage, createSettingsManager, toSettingsListItems } from "../lib/settings/index.js";
 import {
   clampPercent,
-  normalizePercent,
   formatResetTime,
+  normalizePercent,
+  resolveAuthValue,
   safeError,
-} from "../lib/quota-format.js";
+} from "@juanbenjumea/pi-provider-usage-fetcher";
+import { parseOpenCodeGoDashboard } from "@juanbenjumea/pi-provider-usage-fetcher/lib/dashboard.ts";
 
 test("fmtTokens handles invalid and negative values", () => {
   assert.equal(fmtTokens(Number.NaN), "0");
@@ -95,6 +95,22 @@ test("memory storage serializes concurrent mutations and supports zero trimming"
   assert.deepEqual(await backend.readLines("history.jsonl"), []);
 });
 
+test("a corrupt settings file is preserved before defaults replace it", async () => {
+  const files = new Map<string, string>([["settings.json", '{not json']]);
+  const store = createStorage(createMemoryBackend(files)).json<{ a: number }>("settings", {
+    defaults: { a: 1 },
+  });
+
+  // The session keeps working on defaults…
+  assert.deepEqual(await store.load(), { a: 1 });
+
+  // …but the bytes the user had are kept, so the next save cannot be the
+  // moment their settings disappear for good.
+  const backups = [...files.keys()].filter((key) => key.startsWith("settings.corrupt-"));
+  assert.equal(backups.length, 1, "the unparseable file is preserved");
+  assert.equal(files.get(backups[0]!), '{not json');
+});
+
 test("file storage preserves concurrent appends and zero trimming", async () => {
   const dir = await mkdtemp(join(tmpdir(), "pi-obs-test-"));
   try {
@@ -121,6 +137,22 @@ test("file storage rejects names that escape its directory", async () => {
     const backend = createFileBackend({ dir });
     await assert.rejects(backend.write("../outside", "nope"), /Invalid storage file name/);
     await assert.rejects(backend.append("nested/history.jsonl", "nope"), /Invalid storage file name/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("file storage methods work when detached from the backend object", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-obs-test-"));
+  try {
+    // The backend hands out plain functions, so a caller may keep `readLines`
+    // on its own. Those must not depend on `this`.
+    const { append, readLines, trimLines, read } = createFileBackend({ dir });
+    await append("history.jsonl", "one");
+    await append("history.jsonl", "two");
+    assert.deepEqual(await readLines("history.jsonl"), ["one", "two"]);
+    await trimLines("history.jsonl", 1);
+    assert.equal((await read("history.jsonl"))?.trim(), "two");
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -439,9 +471,54 @@ test("accounting line keeps cost and provider on narrow screens", () => {
     provider: "commandcode",
   } as never;
   const mobile = defaultAssembler(segs, 40, theme as never);
-  assert.match(mobile[1]!, /\$0\.04/);
-  assert.match(mobile[1]!, /commandcode/);
-  assert.doesNotMatch(mobile[1]!, /dotfiles/); // pwd dropped
+  // No status segments, so no status line at all: the accounting line is first.
+  assert.equal(mobile.length, 1, "an empty line must not render as a blank row");
+  assert.match(mobile[0]!, /\$0\.04/);
+  assert.match(mobile[0]!, /commandcode/);
+  assert.doesNotMatch(mobile[0]!, /dotfiles/); // pwd dropped
+});
+
+test("an empty status line is never padded into a full-width blank row", () => {
+  const theme = { fg: (_color: string, text: string) => text } as never;
+  const lines = defaultAssembler({ cost: "$0.04" } as never, 40, theme as never);
+  assert.equal(lines.length, 1);
+  assert.equal(lines[0]!.trim(), "$0.04");
+  assert.ok(!lines.some((line) => line.trim().length === 0), "no blank rows");
+});
+
+test("context gauge colors every part and follows the configured zones", () => {
+  // Colors are captured instead of applied so the assertion can see which run
+  // owns the text after the bar.
+  const theme = { fg: (color: string, text: string) => `{${color}:${text}}` } as never;
+  const settings = createDefaultSettings();
+  settings.contextZones = { expert: 70, warning: 85 };
+
+  const rendered = builtinRenderers.contextUsage!({
+    theme,
+    settings,
+    contextUsage: { tokens: 160_000, contextWindow: 200_000, percent: 80 },
+  } as never);
+
+  // 80% is above expert (70) and below warning (85), so the whole gauge —
+  // including the bar and the numbers after it — is the warning zone color.
+  assert.equal(
+    rendered,
+    "{warning:c}{warning:━━━}{dim:─}{warning:80%}{warning: 160.0k/200.0k}",
+  );
+});
+
+test("context gauge uses the configured zones rather than fixed thresholds", () => {
+  const theme = { fg: (color: string, text: string) => `{${color}:${text}}` } as never;
+  const settings = createDefaultSettings();
+  settings.contextZones = { expert: 90, warning: 95 };
+
+  const rendered = builtinRenderers.contextUsage!({
+    theme,
+    settings,
+    contextUsage: { tokens: 80_000, contextWindow: 200_000, percent: 40 },
+  } as never);
+
+  assert.equal(rendered, "{success:c}{success:━━}{dim:──}{success:40%}{success: 80.0k/200.0k}");
 });
 
 /* ───── resolveAuthValue ───── */
@@ -561,6 +638,45 @@ test("setZone clamps out-of-range values", () => {
   assert.equal(setZone(base, "expert", -10).contextZones.expert, 0);
   // NaN is ignored, keeps previous value
   assert.equal(setZone(base, "expert", Number.NaN).contextZones.expert, 70);
+});
+
+test("zone updates report the clamped sibling so its settings row stays in sync", () => {
+  const config = { ...createDefaultSettings(), contextZones: { expert: 70, warning: 75 } };
+
+  // Raising expert above warning pulls warning up; the UI must be told.
+  const raised = updateSetting(config, "expertZone", "80");
+  assert.deepEqual(raised.config.contextZones, { expert: 80, warning: 80 });
+  assert.deepEqual(raised.derivedUpdates, [{ id: "warningZone", value: "80" }]);
+
+  // Lowering warning below expert pulls expert down.
+  const lowered = updateSetting(config, "warningZone", "60");
+  assert.deepEqual(lowered.config.contextZones, { expert: 60, warning: 60 });
+  assert.deepEqual(lowered.derivedUpdates, [{ id: "expertZone", value: "60" }]);
+
+  // No clamp, nothing to report.
+  assert.deepEqual(updateSetting(config, "expertZone", "65").derivedUpdates, []);
+  assert.deepEqual(updateSetting(config, "warningZone", "90").derivedUpdates, []);
+});
+
+test("zone pickers include a threshold that is not one of the presets", () => {
+  const config = { ...createDefaultSettings(), contextZones: { expert: 82, warning: 91 } };
+  const items = toSettingsListItems(config);
+
+  // SettingsList cycles with values.indexOf(currentValue); a missing value
+  // would come back as -1 and the first keypress would jump to the minimum.
+  const expert = items.find((item) => item.id === "expertZone")!;
+  const warning = items.find((item) => item.id === "warningZone")!;
+  assert.ok(expert.values.includes("82"), `expert values: ${expert.values.join(",")}`);
+  assert.ok(warning.values.includes("91"), `warning values: ${warning.values.join(",")}`);
+
+  // Sorted numerically, so Enter moves to the neighbouring threshold.
+  assert.deepEqual(expert.values, ["60", "65", "70", "75", "80", "82"]);
+  assert.deepEqual(warning.values, ["75", "80", "85", "90", "91", "95"]);
+
+  // A preset value is not duplicated.
+  const presetZones = toSettingsListItems(createDefaultSettings());
+  const expertDefault = presetZones.find((item) => item.id === "expertZone")!;
+  assert.deepEqual(expertDefault.values, ["60", "65", "70", "75", "80"]);
 });
 
 /* ───── validateSettings ───── */

@@ -92,8 +92,10 @@ export const defaultAssembler: LayoutAssembler = (segments, width, theme) => {
   // Line 3 — quota bars only (separate line so it doesn't crowd accounting)
   const line3 = segments["usageBars"] || "";
 
-  const lines = [padLine(line1), padLine(line2)].filter(
-    (line) => visibleWidth(line) > 0,
-  );
+  const lines = [line1, line2]
+    // Filter before padding: an empty segment list would otherwise be padded
+    // into a full-width blank line that survives the check below.
+    .filter((line) => visibleWidth(line) > 0)
+    .map(padLine);
   return visibleWidth(line3) > 0 ? [...lines, truncateToWidth(line3, width)] : lines;
 };
