@@ -8,6 +8,23 @@ export function createJsonStore<T>(
   const fileName = `${name}.json`;
   const defaults = options?.defaults;
 
+  /**
+   * Keep the unparseable file before it is replaced by the next save.
+   *
+   * Falling back to defaults keeps the session usable, but a later save would
+   * silently overwrite whatever the user had, so the original bytes are kept
+   * next to it for recovery.
+   */
+  async function preserveCorruptFile(text: string): Promise<void> {
+    const backup = `${name}.corrupt-${Date.now()}.json`;
+    try {
+      await backend.write(backup, text);
+      console.error(`[storage] corrupt JSON in ${fileName}, preserved as ${backup}`);
+    } catch (error) {
+      console.error(`[storage] corrupt JSON in ${fileName}, could not preserve it:`, error);
+    }
+  }
+
   return {
     async load(): Promise<T> {
       const text = await backend.read(fileName);
@@ -18,7 +35,7 @@ export function createJsonStore<T>(
       try {
         return JSON.parse(text) as T;
       } catch (err) {
-        console.error(`[storage] corrupt JSON in ${fileName}, using defaults:`, err);
+        await preserveCorruptFile(text);
         if (defaults !== undefined) return defaults;
         throw err;
       }

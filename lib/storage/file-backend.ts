@@ -92,15 +92,21 @@ export function createFileBackend(options: FileBackendOptions): RawBackend {
     return join(dir, name);
   }
 
+  /**
+   * Closed over instead of reached through `this`, so the backend methods keep
+   * working when a caller pulls them off the object.
+   */
+  async function readText(name: string): Promise<string | undefined> {
+    try {
+      return await readFile(pathFor(name), "utf8");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+      throw error;
+    }
+  }
+
   return {
-    async read(name) {
-      try {
-        return await readFile(pathFor(name), "utf8");
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-        throw error;
-      }
-    },
+    read: readText,
 
     write(name, content) {
       return queueMutation(name, async () => {
@@ -123,7 +129,7 @@ export function createFileBackend(options: FileBackendOptions): RawBackend {
     },
 
     async readLines(name, options) {
-      const text = await this.read(name);
+      const text = await readText(name);
       if (!text) return [];
       const lines = text.split("\n").filter((l) => l.trim());
       if (options?.last !== undefined && options.last > 0) {
@@ -146,7 +152,7 @@ export function createFileBackend(options: FileBackendOptions): RawBackend {
           await writeContent("");
           return;
         }
-        const text = await this.read(name);
+        const text = await readText(name);
         if (!text) return;
         const lines = text.split("\n").filter((line) => line.trim());
         if (lines.length <= keepLast) return;
