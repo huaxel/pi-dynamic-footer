@@ -3,15 +3,24 @@ name: Publish to npm
 on:
   push:
     tags: ['v*.*.*']
+  # The tag push is the normal path. A dispatch exists for a tag whose push run
+  # died before npm accepted it, so it names that version instead of inheriting
+  # whatever ref the dispatcher had selected.
   workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version tagged as v<version>, without the v (for example 0.8.0)'
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 # Publishing a version is irreversible, so serialize release runs instead of
-# letting two dispatches race the republish guard.
+# letting two dispatches race the republish guard. A dispatch and the tag push of
+# the same version compute the same group, so they queue rather than race.
 concurrency:
-  group: npm-publish-${{ github.ref }}
+  group: npm-publish-${{ inputs.version && format('v{0}', inputs.version) || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
@@ -24,10 +33,33 @@ jobs:
       # a compromised tag runs before the OIDC exchange. Both actions are pinned
       # to the reviewed v6 commits.
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          # A dispatch starts on whatever ref the dispatcher selected, which is
+          # not the release tree; publish the tag it names instead. A tag that
+          # does not exist fails here, before anything can be published.
+          ref: ${{ inputs.version && format('refs/tags/v{0}', inputs.version) || github.ref }}
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: '22'
           package-manager-cache: false
+      # The dispatch input is typed by hand, so tie it to the tree that was just
+      # checked out; otherwise a version and the tag it names can disagree and
+      # only the republish guard would notice, with the wrong message.
+      - name: Check the requested version matches the tag's manifest
+        if: inputs.version
+        env:
+          REQUESTED: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          case "$REQUESTED" in
+            v*) echo "::error::pass $REQUESTED without the leading v; the workflow adds the tag prefix."; exit 1 ;;
+          esac
+          MANIFEST=$(node -p "require('./package.json').version")
+          if [ "$MANIFEST" != "$REQUESTED" ]; then
+            echo "::error::tag v$REQUESTED carries version $MANIFEST in package.json; dispatch the version its tag actually carries."
+            exit 1
+          fi
+          echo "tag v$REQUESTED carries $MANIFEST"
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
@@ -49,6 +81,9 @@ jobs:
       attestations: write
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          # Same tree `verify` gated: the tag a dispatch names, not a branch tip.
+          ref: ${{ inputs.version && format('refs/tags/v{0}', inputs.version) || github.ref }}
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: '24'
@@ -64,6 +99,7 @@ jobs:
           CODE=$(curl -sS -o /dev/null -w '%{http_code}' "https://registry.npmjs.org/$ENCODED/$VERSION")
           if [ "$CODE" = "200" ]; then
             echo "::error::$PACKAGE@$VERSION already exists on npm; bump the version before publishing."
+            echo "Published versions are immutable, so neither a re-dispatch of v$VERSION nor a re-run of its failed job can succeed; only a new version can."
             exit 1
           fi
           if [ "$CODE" != "404" ]; then
