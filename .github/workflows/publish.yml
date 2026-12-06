@@ -1,30 +1,27 @@
 name: Publish to npm
 
-# A dispatch inherits the ref it was started from, so its run would otherwise be
-# titled with a branch name and read like a branch release at a glance.
-run-name: Publish ${{ inputs.version && format('v{0}', inputs.version) || github.ref_name }}
+# A dispatch is a retry of one tag, so the tag is the only thing worth naming in
+# the title: a run started from a branch reads as a branch release.
+run-name: Publish ${{ github.ref_name }}
 
 on:
   push:
     tags: ['v*.*.*']
   # The tag push is the normal path. A dispatch exists for a tag whose push run
-  # died before npm accepted it, so it names that version instead of inheriting
-  # whatever ref the dispatcher had selected.
+  # died before npm accepted it, and it has to be started on that tag: npm
+  # provenance records the ref the run started from, so a dispatch from a branch
+  # would ship the tag's tree while attesting the branch's commit. The verify job
+  # refuses that mismatch instead of publishing it.
   workflow_dispatch:
-    inputs:
-      version:
-        description: 'Version tagged as v<version>, without the v (for example 0.8.0)'
-        required: true
-        type: string
 
 permissions:
   contents: read
 
 # Publishing a version is irreversible, so serialize release runs instead of
-# letting two dispatches race the republish guard. A dispatch and the tag push of
-# the same version compute the same group, so they queue rather than race.
+# letting two dispatches race the republish guard. A dispatch on the tag and the
+# tag push compute the same group, so they queue rather than race.
 concurrency:
-  group: npm-publish-${{ inputs.version && format('v{0}', inputs.version) || github.ref_name }}
+  group: npm-publish-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -37,33 +34,26 @@ jobs:
       # a compromised tag runs before the OIDC exchange. Both actions are pinned
       # to the reviewed v6 commits.
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          # A dispatch starts on whatever ref the dispatcher selected, which is
-          # not the release tree; publish the tag it names instead. A tag that
-          # does not exist fails here, before anything can be published.
-          ref: ${{ inputs.version && format('refs/tags/v{0}', inputs.version) || github.ref }}
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: '22'
           package-manager-cache: false
-      # The dispatch input is typed by hand, so tie it to the tree that was just
-      # checked out; otherwise a version and the tag it names can disagree and
-      # only the republish guard would notice, with the wrong message.
-      - name: Check the requested version matches the tag's manifest
-        if: inputs.version
+      # The release tree is the tag's tree, and npm provenance records the ref the
+      # run started from. Both hold only when the run's ref is v<manifest>, so a
+      # dispatch started from a branch stops here instead of publishing a tree its
+      # attestation would attribute to another commit.
+      - name: Require the release tag as the run's ref
         env:
-          REQUESTED: ${{ inputs.version }}
+          REF_NAME: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
         run: |
           set -euo pipefail
-          case "$REQUESTED" in
-            v*) echo "::error::pass $REQUESTED without the leading v; the workflow adds the tag prefix."; exit 1 ;;
-          esac
-          MANIFEST=$(node -p "require('./package.json').version")
-          if [ "$MANIFEST" != "$REQUESTED" ]; then
-            echo "::error::tag v$REQUESTED carries version $MANIFEST in package.json; dispatch the version its tag actually carries."
+          TAG="v$(node -p "require('./package.json').version")"
+          if [ "$REF_TYPE" != "tag" ] || [ "$REF_NAME" != "$TAG" ]; then
+            echo "::error::this run started from $REF_TYPE $REF_NAME, but package.json is $TAG; start the workflow from tag $TAG (Use workflow from: $TAG) so the tree and its provenance name the same commit."
             exit 1
           fi
-          echo "tag v$REQUESTED carries $MANIFEST"
+          echo "run ref $REF_NAME matches the manifest"
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
@@ -85,9 +75,6 @@ jobs:
       attestations: write
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          # Same tree `verify` gated: the tag a dispatch names, not a branch tip.
-          ref: ${{ inputs.version && format('refs/tags/v{0}', inputs.version) || github.ref }}
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: '24'

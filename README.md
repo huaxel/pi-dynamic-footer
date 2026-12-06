@@ -241,12 +241,15 @@ actually downloadable. Both CI and the release fail when the changelog's newest
 heading and the manifest disagree, so a release cannot ship notes nobody sees.
 
 A tag push is the only path that publishes a new version. `workflow_dispatch`
-names that version by hand (`0.8.0`, not `v0.8.0`), checks out `v0.8.0` instead of
-the branch the dispatcher happened to select, and fails when the tag's manifest
-says a different version. It exists for a tag whose push run died before npm
-accepted the tarball. Dispatching a version npm already has stops at the
-republish guard: published versions are immutable, so neither a re-dispatch nor a
-re-run of the failed job can succeed, and only a new version can.
+exists for a tag whose push run died before npm accepted the tarball, and it must
+be started on that tag (`Use workflow from: vX.Y.Z`), not on a branch: npm
+provenance records the ref the run started from, so a dispatch from a branch would
+publish the tag's tree while attesting the branch's commit. The verify job fails
+when the run's ref is not `v` plus the manifest version, which covers both that
+mistake and a tag placed on a tree whose version differs. Dispatching a version
+npm already has stops at the republish guard: published versions are immutable, so
+neither a re-dispatch nor a re-run of the failed job can succeed, and only a new
+version can.
 
 One release at a time. A second agent tagging the same package minutes later
 publishes a version the first session never saw; the republish guard catches an
