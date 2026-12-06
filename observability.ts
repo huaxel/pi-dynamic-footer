@@ -932,7 +932,9 @@ export default function (pi: ExtensionAPI) {
           },
           render(width: number): string[] {
             if (!settingsList) return [];
-            return settingsList.render(width);
+            // pi-tui 1.8 returns readonly rows; copy so the mutable signature
+            // still satisfies hosts back to the 0.80 peer floor.
+            return [...settingsList.render(width)];
           },
         };
       });

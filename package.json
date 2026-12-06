@@ -46,6 +46,9 @@
     "@juanbenjumea/pi-provider-usage-fetcher": "^0.3.6"
   },
   "devDependencies": {
+    "@earendil-works/pi-ai": "^1.8.0",
+    "@earendil-works/pi-coding-agent": "^1.8.0",
+    "@earendil-works/pi-tui": "^1.8.0",
     "typescript": "^5.0.0"
   },
   "files": [
