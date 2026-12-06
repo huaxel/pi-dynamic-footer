@@ -68,10 +68,26 @@ export interface FooterQuotaFetchOptions extends QuotaFetchOptions {
 }
 const CLAUDE_CODE_PROVIDER = "claude-code";
 
+/**
+ * pi provider ids whose allowance is metered under another provider.
+ *
+ * Claude Code authenticates through its own login, so its id is not the shared
+ * fetcher's `claude`. `vibe` is the Mistral Vibe ACP provider: its sessions draw
+ * from the same Mistral account and the Mistral fetcher reports both of that
+ * account's monthly budgets, so its id belongs to the same meter rather than to
+ * an un-metered provider of its own.
+ */
+const PROVIDER_ALIASES: Record<string, string> = {
+  [CLAUDE_CODE_PROVIDER]: "claude",
+  vibe: "mistral",
+  "vibe-acp": "mistral",
+};
+
 export function detectProvider(providerId: string): string | null {
-  return typeof providerId === "string" && providerId.trim().toLowerCase() === CLAUDE_CODE_PROVIDER
-    ? "claude"
-    : detectSharedProvider(providerId);
+  const alias = typeof providerId === "string"
+    ? PROVIDER_ALIASES[providerId.trim().toLowerCase()]
+    : undefined;
+  return alias ?? detectSharedProvider(providerId);
 }
 
 export {

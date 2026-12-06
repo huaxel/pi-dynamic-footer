@@ -119,6 +119,13 @@ because Claude Code manages its own login, which can differ from Pi's Anthropic
 login. If CodexBar is unavailable or has no reading, the footer tries its built-in
 Claude fetcher, which may use a different account.
 
+Pi's `vibe` provider — the Mistral Vibe ACP extension — is metered as `mistral`,
+because the two share one Mistral account and the fetcher reports both of that
+account's monthly budgets. A Vibe session needs no `PI_OBS_USAGE_PROVIDERS`
+entry: it shows `mistral Vibe───10%`, the allowance ACP sessions draw from. The
+same account's API allowance appears beside it (`mistral Month───1% ▸ Vibe━──45%`)
+once it has usage; an untouched window stays hidden like any other.
+
 CodexBar supplies the windows, the labels it shows in its own app, and the
 reset countdown. Providers that report credits instead of percentages
 (OpenRouter) become a used/total bar. A provider CodexBar fails on reports its

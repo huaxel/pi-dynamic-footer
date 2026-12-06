@@ -36,9 +36,36 @@ test("detectProvider maps aliases and canonical names via delegation", () => {
 });
 
 test("detectProvider maps pi extension provider ids to the provider that meters them", () => {
-  // `claude-code` is registered by a pi extension rather than by the shared
-  // fetcher, so without this mapping it could not resolve to a bar.
+  // `claude-code` and `vibe` are registered by pi extensions rather than by the
+  // shared fetcher, so without this mapping neither could resolve to a bar.
   assert.equal(detectProvider("claude-code"), "claude");
+  assert.equal(detectProvider("vibe"), "mistral");
+  assert.equal(detectProvider("vibe-acp"), "mistral");
+  assert.equal(detectProvider("Vibe"), "mistral");
+});
+
+test("fetchQuota reads the Mistral budgets for the Vibe ACP provider", async () => {
+  const resetTime = new Date(Date.now() + 3600_000).toISOString();
+  const mockFetch: typeof fetch = async (input, init) => {
+    assert.match(String(input), /api\.mistral\.ai\/v1\/billing\/budget/);
+    const headers = init?.headers as Record<string, string>;
+    assert.equal(headers?.Authorization, "Bearer mistral-test-token");
+    return Response.json({
+      api_budget: { initial_budget: 25.5, usage_percentage: 1, currency: "EUR", reset_at: resetTime },
+      vibe_budget: { initial_budget: 255, usage_percentage: 45, currency: "EUR", reset_at: resetTime },
+    });
+  };
+
+  const snapshot = await fetchQuota("vibe", {
+    apiKey: "mistral-test-token",
+    fetchImpl: mockFetch,
+  });
+
+  assert.ok(snapshot);
+  assert.equal(snapshot!.provider, "Mistral");
+  assert.deepEqual(snapshot!.windows.map((window) => window.label), ["Month", "Vibe"]);
+  assert.equal(snapshot!.windows[0]!.usedPercent, 1);
+  assert.equal(snapshot!.windows[1]!.usedPercent, 45);
 });
 
 test("fetchQuota delegates Claude usage fetching to shared package", async () => {

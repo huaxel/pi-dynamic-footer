@@ -21,6 +21,12 @@ test("extra usage providers skip the active provider and unusable entries", () =
   assert.deepEqual(resolveExtraUsageProviders("   ", "codex"), []);
 });
 
+test("a Vibe ACP session does not add a duplicate Mistral bar", () => {
+  // `vibe` is metered as mistral, so auto detection must not render the same
+  // allowance twice while the session runs on the Vibe provider.
+  assert.deepEqual(resolveExtraUsageProviders("auto", "vibe", ["mistral", "codex"]), ["codex"]);
+});
+
 test("unknown provider ids are kept so the fetcher can report the failure", () => {
   // Dropping unknown ids silently would hide a typo in the env var; the fetcher
   // answers "unknown-provider" and the footer shows that.
