@@ -338,29 +338,34 @@ test("live footer speed defaults to updates per second when no token data availa
   assert.match(rendered, /upd\/s$/);
 });
 
-test("live tps measures from first token, not turn start", () => {
+test("live tps measures from first token, not turn start", (t) => {
+  // Pin the clock. The renderer calls Date.now() itself, so against a real clock
+  // the rate depends on how long this test takes to reach that line: 50 tokens
+  // over "500ms" measured 503ms on a CI runner and rendered 99 tok/s.
+  t.mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
   const theme = { fg: (_color: string, text: string) => text } as never;
-  // Generation started 0.5s ago, though the turn began 5s ago (TTFT/prefill).
+  // Generation started exactly 0.5s ago, though the turn began 5s ago (TTFT).
   const rendered = builtinRenderers.tps!({
     isStreaming: true,
-    currentTurnStartTime: Date.now() - 5000,
-    currentTurnFirstTokenTime: Date.now() - 500,
+    currentTurnStartTime: 995_000,
+    currentTurnFirstTokenTime: 999_500,
     currentTurnUpdateCount: 10,
     currentTurnOutputTokens: 50,
     lastTurnTps: 0,
     theme,
   } as never);
   assert.match(rendered, /tok\/s$/);
-  // 50 tokens over 0.5s ≈ 100 tok/s, not ~10 tok/s over the full turn.
+  // 50 tokens over 0.5s is 100 tok/s, not the ~10 tok/s of the whole turn.
   assert.match(rendered, /100 tok/);
 });
 
-test("live tps falls back to turn start before the first token", () => {
+test("live tps falls back to turn start before the first token", (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
   const theme = { fg: (_color: string, text: string) => text } as never;
-  // No currentTurnFirstTokenTime yet: measure from turn start.
+  // No currentTurnFirstTokenTime yet: measure from turn start, exactly 1s ago.
   const rendered = builtinRenderers.tps!({
     isStreaming: true,
-    currentTurnStartTime: Date.now() - 1000,
+    currentTurnStartTime: 999_000,
     currentTurnFirstTokenTime: null,
     currentTurnUpdateCount: 2,
     currentTurnOutputTokens: 50,
