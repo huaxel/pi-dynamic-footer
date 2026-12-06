@@ -47,7 +47,7 @@ import { renderFooter, type FooterInput } from "./lib/footer-engine/index.js";
 
 import { createFileStorage, getDefaultObservabilityDir, type Storage } from "./lib/storage/index.js";
 import {
-  authenticatedUsageProviders,
+  autoUsageProviders,
   fetchQuota,
   resolveExtraUsageProviders,
   visibleExtraUsage,
@@ -159,14 +159,15 @@ export default function (pi: ExtensionAPI) {
    * Default: nothing extra. The footer reports the meter the session is
    * actually spending, so other allowances only appear when asked for.
    * PI_OBS_USAGE_PROVIDERS names them (`mistral,grok`), `auto` adds every
-   * provider pi holds a credential for, and `none` opts out.
+   * provider pi or CodexBar has a credential for, and `none` opts out.
    */
   function extraUsageProviders(activeProvider: string | null): string[] {
-    return resolveExtraUsageProviders(
-      process.env.PI_OBS_USAGE_PROVIDERS,
-      activeProvider,
-      authenticatedUsageProviders(readAuthStore()),
-    );
+    const configured = process.env.PI_OBS_USAGE_PROVIDERS;
+    const wantsAuto = configured?.trim().toLowerCase();
+    // Discovery reads auth.json and CodexBar's config; a named list never uses
+    // it, so only pay for it when detection is what was asked for.
+    const detected = wantsAuto === "auto" || wantsAuto === "all" ? autoUsageProviders(readAuthStore()) : [];
+    return resolveExtraUsageProviders(configured, activeProvider, detected);
   }
 
   /**
@@ -247,7 +248,9 @@ export default function (pi: ExtensionAPI) {
       if (extras.length === 0) {
         state.extraQuotaUsage = [];
       } else {
-        const settled = await Promise.allSettled(extras.map((key) => fetchQuota(key, { force })));
+        const settled = await Promise.allSettled(
+          extras.map((key) => fetchQuota(key, { force, explicit: extrasRequestedExplicitly() })),
+        );
         if (epoch === quotaEpoch) applyExtraResults(extras, settled);
       }
       requestFooterRender();
@@ -266,7 +269,10 @@ export default function (pi: ExtensionAPI) {
     }
 
     const extras = extraUsageProviders(provider);
-    const extraResults = Promise.allSettled(extras.map((key) => fetchQuota(key, { force })));
+    // An explicit list is a request, so CodexBar is asked even for providers it
+    // is not watching; auto-detected ones only use it when it already is.
+    const extraOptions = { force, explicit: extrasRequestedExplicitly() };
+    const extraResults = Promise.allSettled(extras.map((key) => fetchQuota(key, extraOptions)));
 
     try {
       const snapshot = await fetchQuota(provider, { apiKey, force });

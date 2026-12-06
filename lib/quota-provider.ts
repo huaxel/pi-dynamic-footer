@@ -33,8 +33,19 @@ import {
   type OpenCodeGoWindow,
 } from "@juanbenjumea/pi-provider-usage-fetcher";
 import { readOpencodeGoQuotaState } from "./opencode-go-integration.ts";
+import { fetchCodexbarUsage, isCodexbarEnabled, readCodexbarEnabledProviders } from "./codexbar-quota.ts";
 
 export type { QuotaWindow, QuotaSnapshot, QuotaFetchOptions };
+
+/**
+ * Where quota numbers come from.
+ *
+ * `auto` asks the shared fetcher first and falls back to the CodexBar CLI for
+ * providers it does not implement (it knows ~110, the fetcher ~16). On Linux
+ * CodexBar's web strategies are macOS-only for several providers the fetcher
+ * reads natively, which is why it is a fallback and not a replacement.
+ */
+export type UsageSource = "auto" | "builtin" | "codexbar";
 
 /**
  * Fetch options owned by the footer, on top of the shared fetcher's.
@@ -45,6 +56,15 @@ export interface FooterQuotaFetchOptions extends QuotaFetchOptions {
    * snapshot written moments earlier by a shorter-lived timer.
    */
   force?: boolean;
+  /** Override PI_OBS_USAGE_SOURCE for one call. */
+  source?: UsageSource;
+  /**
+   * The caller named this provider (an explicit `PI_OBS_USAGE_PROVIDERS`
+   * entry), so CodexBar may be asked even when the provider is not enabled in
+   * its config. Without it, `auto` only falls back for providers CodexBar
+   * already watches: a provider it cannot meter must not grow an error bar.
+   */
+  explicit?: boolean;
 }
 export {
   detectProvider,
@@ -173,6 +193,44 @@ function evictStaleCache(): void {
 }
 
 /**
+ * Parse `PI_OBS_USAGE_SOURCE`. Unknown values keep the default (`auto`) rather
+ * than failing a footer refresh over a typo.
+ */
+export function resolveUsageSource(raw: string | undefined = process.env.PI_OBS_USAGE_SOURCE): UsageSource {
+  const value = raw?.trim().toLowerCase();
+  return value === "builtin" || value === "codexbar" ? value : "auto";
+}
+
+/**
+ * Providers CodexBar has enabled, as footer keys.
+ *
+ * CodexBar can hold credentials pi's auth store cannot see (browser cookies,
+ * OAuth files), so its enabled list is the second source of "a bar should be
+ * here". Reading its config is cheap and never spawns the CLI.
+ */
+export function codexbarUsageProviders(): string[] {
+  return readCodexbarEnabledProviders();
+}
+
+/**
+ * Everything worth an automatic bar: providers pi has a credential for, plus
+ * providers CodexBar has enabled. Order is stable so the footer layout does not
+ * reshuffle between refreshes, and duplicates are dropped by the union.
+ */
+export function autoUsageProviders(
+  auth: Record<string, unknown> = {},
+  source: UsageSource = resolveUsageSource(),
+): string[] {
+  const detected = authenticatedUsageProviders(auth);
+  // Detection must not offer bars the configured source refuses to fetch.
+  if (source === "builtin") return detected;
+  for (const key of codexbarUsageProviders()) {
+    if (!detected.includes(key)) detected.push(key);
+  }
+  return detected;
+}
+
+/**
  * Canonical providers pi has a stored credential for, so the footer can show
  * allowances the session is not currently using without any configuration.
  *
@@ -260,9 +318,32 @@ export function resolveExtraUsageProviders(
 }
 
 export async function fetchQuota(piProvider: string, options: FooterQuotaFetchOptions = {}): Promise<QuotaSnapshot | null> {
+  const source = options.source ?? resolveUsageSource();
   const key = detectProvider(piProvider);
-  if (!key) return null;
+  const requested = piProvider.trim().toLowerCase();
 
+  if (source === "codexbar") {
+    // Prefer CodexBar's numbers, but keep the shared fetcher as insurance: on
+    // Linux some CodexBar strategies are macOS-only where the fetcher's API
+    // reads work.
+    // Only the CLI budget is forwarded: the footer's `timeoutMs` bounds an HTTP
+    // fetch, and CodexBar's web sources legitimately take longer than that.
+    const fromCodexbar = await fetchCodexbarUsage(key ?? requested, { force: options.force });
+    if (fromCodexbar && !fromCodexbar.error) return fromCodexbar;
+    const fromBuiltin = key ? await fetchBuiltinQuota(key, options) : null;
+    return fromBuiltin ?? fromCodexbar;
+  }
+
+  const fromBuiltin = key ? await fetchBuiltinQuota(key, options) : null;
+  if (fromBuiltin || source === "builtin") return fromBuiltin;
+
+  const fallback = key ?? requested;
+  if (!options.explicit && !isCodexbarEnabled(fallback)) return null;
+  return fetchCodexbarUsage(fallback, { force: options.force });
+}
+
+/** One provider through the shared fetcher, with its credential-keyed cache. */
+async function fetchBuiltinQuota(key: string, options: FooterQuotaFetchOptions): Promise<QuotaSnapshot | null> {
   // Only cache requests whose effective credential is supplied by the caller.
   // Providers that resolve credentials internally may switch accounts while pi
   // is running, so a provider-only cache key could show another account's data.

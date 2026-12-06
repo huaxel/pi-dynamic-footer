@@ -37,6 +37,10 @@ Quota bars are shown when provider credentials are available. Supported provider
 - CommandCode
 - Openference
 
+Providers none of the above covers — OpenRouter, DeepSeek, Hugging Face, xAI,
+MiniMax, Moonshot, Antigravity, and the rest of CodexBar's catalogue — are
+fetched through the [CodexBar CLI](#codexbar-integration) when it is installed.
+
 API keys normally come from pi’s `auth.json`; providers also support their documented environment variables. Cursor and CommandCode subscription usage requires a browser session cookie in `quota-sessions.json`, not an API key. OpenCode Go account rotation is provided by [`@juanbenjumea/pi-multi-opencode-go`](https://www.npmjs.com/package/@juanbenjumea/pi-multi-opencode-go).
 
 ## Configuration
@@ -63,7 +67,10 @@ session is spending. Other providers are not fetched or shown unless you ask
 for them.
 
 `PI_OBS_USAGE_PROVIDERS=auto` adds every provider pi holds a credential for,
-detected from its auth store:
+detected from its auth store, plus every provider enabled in
+[CodexBar](#codexbar-integration) — which is how providers whose credential
+lives only in CodexBar (a browser cookie, an OAuth file) get a bar without
+touching pi's auth store:
 
 ```
 codex 5h━━─58% ↻ 4d6h ▸ mistral Month───1% ▸ Vibe━──45% ↻ 7d9h
@@ -74,15 +81,50 @@ aliases, e.g. `mistral,grok`). `none` — or leaving it unset — keeps the foot
 the active provider alone.
 
 Detection cannot see credentials that live outside the auth store (Grok's CLI
-login, Gemini OAuth files, web sessions), and a detected provider whose fetch
-fails is dropped: an automatic guess should cost nothing when it is wrong. An
-explicitly listed provider keeps its error — a name the fetcher does not
-recognize shows `unknown provider` — so a missing bar is never ambiguous.
+login, Gemini OAuth files, web sessions) unless CodexBar is installed and has
+the provider enabled, and a detected provider whose fetch fails is dropped: an
+automatic guess should cost nothing when it is wrong. An explicitly listed
+provider keeps its error — a name neither backend recognizes shows
+`unknown provider` — so a missing bar is never ambiguous.
 
 Each window keeps its own label (`mistral Vibe━──45%`), and a provider whose
 fetch fails shows the error (`mistral HTTP 401`) instead of a blank segment. A
 window at 0% is left out — an empty bar reads as a rendering fault — unless
 every window of that provider is empty.
+
+## CodexBar integration
+
+[CodexBar](https://codexbar.app) is a usage tracker for ~110 providers. When its
+CLI (`codexbar`) is on `PATH`, the footer uses it as a **fallback** for providers
+the shared fetcher does not implement — `openrouter`, `deepseek`, `huggingface`,
+`xai`, `minimax`, `antigravity`, `venice`, and the rest of pi's provider list.
+
+Implicit use follows CodexBar's own enable switches: a provider shows a bar when
+you enabled it in CodexBar (or when you name it in `PI_OBS_USAGE_PROVIDERS`),
+and `PI_OBS_USAGE_PROVIDERS=auto` adds every enabled provider. An unwatched
+provider stays silent rather than growing an error bar — running a plain OpenAI
+API model must not report "admin key required" for an organization meter you
+never asked for.
+
+| Variable | Effect |
+|---|---|
+| `PI_OBS_USAGE_SOURCE=auto` (default) | Shared fetcher when it supports the provider, CodexBar for enabled ones |
+| `PI_OBS_USAGE_SOURCE=builtin` | Never run CodexBar; unknown providers stay unknown |
+| `PI_OBS_USAGE_SOURCE=codexbar` | Prefer CodexBar's numbers, keep the shared fetcher as insurance |
+| `PI_OBS_CODEXBAR_BIN` | Absolute path to the CLI when it is not on `PATH` |
+
+CodexBar supplies the windows, the labels it shows in its own app, and the
+reset countdown. Providers that report credits instead of percentages
+(OpenRouter) become a used/total bar. A provider CodexBar fails on reports its
+own message (`zed Zed editor login requires macOS.`), and providers CodexBar
+does not know never start a process.
+
+It is a fallback because it is not a superset: several of its sources are
+macOS-only web flows (`mistral`, `zai`, `grok`, `perplexity` answer "requires web
+support" on Linux) where the shared fetcher reads the provider's real API. Bars
+are read from `codexbar usage --provider <id> --format json`; the bulk
+`--provider all` is never used, since it takes ~30s and the footer refreshes
+every five minutes.
 
 ## Development
 
