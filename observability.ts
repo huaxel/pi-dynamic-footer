@@ -39,6 +39,8 @@ import {
 
 import {
   createDefaultSettings,
+  effectiveShowFullPath,
+  envOverrides,
   hasProjectSettings,
   loadScopedSettings,
   projectSettingsDir,
@@ -157,6 +159,10 @@ export default function (pi: ExtensionAPI) {
   // Quota snapshots are shared between sessions through a cache beside the
   // settings, so a second pane does not spawn CodexBar for numbers already read.
   setQuotaCacheDir(join(getDefaultObservabilityDir(), "cache"));
+
+  // Session overrides are read once and applied at render time: folding them into
+  // `state.settings` would write them to a settings file on the next save.
+  const sessionEnv = envOverrides();
 
   // Which file the session's settings came from, and where an edit belongs.
   let settingsScope: ScopedSettings = {
@@ -389,11 +395,6 @@ export default function (pi: ExtensionAPI) {
     }
     state.quotaUsage = null;
     state.extraQuotaUsage = [];
-    const envPath = process.env.PI_OBS_SHOW_FULL_PATH?.trim().toLowerCase();
-    if (envPath === "1" || envPath === "true") {
-      state.settings = { ...state.settings, showFullPath: true };
-    }
-
     state.footerEnabled = state.settings.footerEnabled !== false;
 
     if (state.footerEnabled && ctx.mode === "tui") {
@@ -670,7 +671,7 @@ export default function (pi: ExtensionAPI) {
             serviceTier: state.serviceTier,
             contextUsage: ctx.getContextUsage() ?? null,
             cwd: ctx.cwd,
-            showFullPath: state.settings.showFullPath === true,
+            showFullPath: effectiveShowFullPath(state.settings, sessionEnv),
             gitBranch: footerData.getGitBranch(),
             gitDirty,
             gitDiffAdded: diffAdded,
@@ -866,7 +867,13 @@ export default function (pi: ExtensionAPI) {
         ctx.ui.notify("Could not save footer path setting", "warning");
       }
       const mode = state.settings.showFullPath ? "full path" : "folder name";
-      ctx.ui.notify(`Footer path: ${mode}`, "info");
+      // The saved value is what a later session uses; say so when this one is pinned.
+      ctx.ui.notify(
+        sessionEnv.showFullPath
+          ? `Footer path saved as ${mode}; PI_OBS_SHOW_FULL_PATH pins full paths for this session`
+          : `Footer path: ${mode}`,
+        "info",
+      );
   }
 
   async function handleSettings(_args: string, ctx: ExtensionCommandContext): Promise<void> {

@@ -59,7 +59,9 @@ Presets:
 
 Context thresholds default to 70% (expert) and 85% (warning). The expert threshold cannot exceed the warning threshold.
 
-Set `PI_OBS_SHOW_FULL_PATH=1` to start with the full home-relative working-directory path enabled.
+Set `PI_OBS_SHOW_FULL_PATH=1` to show the full home-relative working-directory path.
+It applies to the session only: the footer renders it without touching your saved
+setting, and `/footer path` still reports the value that is stored for next time.
 
 ### Provider aliases
 

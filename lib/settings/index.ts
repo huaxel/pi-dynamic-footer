@@ -36,6 +36,12 @@ export {
 export { createSettingsManager, type SettingsManager } from "./manager.js";
 
 export {
+  envOverrides,
+  effectiveShowFullPath,
+  type EnvOverrides,
+} from "./env.js";
+
+export {
   loadScopedSettings,
   saveScopedSettings,
   projectSettingsDir,
