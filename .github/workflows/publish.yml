@@ -41,3 +41,35 @@ jobs:
       - run: npm publish --access public --provenance
         env:
           NODE_AUTH_TOKEN: ${{ steps.npm-token.outputs.token }}
+      # npm commits the metadata and dist-tags before the tarball is fetchable, so
+      # `latest` can point at a 404 for a while. Poll the artifact the registry
+      # names instead of inferring a filename. Without this, a publish "succeeds"
+      # while every install and `pi update --extensions` fails until the CDN
+      # catches up — the 0.6.0 rollout did exactly that.
+      - name: Verify the published artifact is downloadable
+        run: |
+          set -euo pipefail
+          PKG=$(node -p "require('./package.json').name")
+          VER=$(node -p "require('./package.json').version")
+          ENCODED=$(node -e "process.stdout.write(encodeURIComponent(process.argv[1]))" "$PKG")
+          deadline=$((SECONDS + 600))
+          echo "waiting for ${PKG}@${VER} to become downloadable"
+          while [ "$SECONDS" -lt "$deadline" ]; do
+            manifest=$(curl -fsS "https://registry.npmjs.org/${ENCODED}/${VER}" || true)
+            tarball=$(printf '%s' "$manifest" | jq -r '.dist.tarball // empty')
+            if [ -n "$tarball" ]; then
+              if curl -fsS -o /dev/null "$tarball"; then
+                echo "artifact verified: $tarball (${VER})"
+                exit 0
+              fi
+              echo "tarball returned an error; retrying"
+            else
+              echo "manifest has no tarball yet; retrying"
+            fi
+            sleep 10
+          done
+          echo "::error::${PKG}@${VER} never became downloadable; 'latest' points at a missing artifact"
+          exit 1
+      # The verifier already compares the published tarball against this tree, so
+      # run it here rather than waiting for someone to remember the script.
+      - run: npm run verify:published
