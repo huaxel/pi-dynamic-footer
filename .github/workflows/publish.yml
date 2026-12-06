@@ -31,6 +31,9 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
+      # Pi pairs the changelog with the manifest version, so a stale heading
+      # means the release notes never reach users and nothing else notices.
+      - run: node scripts/check-changelog.mjs
       # The published tarball comes from the committed tree, so an uncommitted
       # change that the gate depends on would ship something unreviewed.
       - run: git diff --exit-code

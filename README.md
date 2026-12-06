@@ -224,6 +224,19 @@ npm test
 npm run typecheck
 ```
 
+### Releasing
+
+Bump `version` in `package.json`, add that version's `## [x.y.z]` section at the
+top of `CHANGELOG.md`, commit both, then tag `vX.Y.Z` and push the tag. The tag
+runs `publish.yml`, which verifies the tree first, refuses to republish a version
+that already exists, and does not report success until the published tarball is
+actually downloadable. Both CI and the release fail when the changelog's newest
+heading and the manifest disagree, so a release cannot ship notes nobody sees.
+
+One release at a time. A second agent tagging the same package minutes later
+publishes a version the first session never saw; the republish guard catches an
+identical version, not a competing one.
+
 After a release, `npm run verify:published` downloads the tarball for the current
 version and compares it file by file against a local `npm pack`. Compare contents,
 not digests: the tarball is gzipped by whatever runs `npm publish` (the CI runner),
