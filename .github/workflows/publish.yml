@@ -1,5 +1,9 @@
 name: Publish to npm
 
+# A dispatch inherits the ref it was started from, so its run would otherwise be
+# titled with a branch name and read like a branch release at a glance.
+run-name: Publish ${{ inputs.version && format('v{0}', inputs.version) || github.ref_name }}
+
 on:
   push:
     tags: ['v*.*.*']
