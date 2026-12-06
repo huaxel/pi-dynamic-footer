@@ -64,6 +64,16 @@ import {
 } from "./lib/quota-provider.ts";
 import { registerOpencodeGoRefresh } from "./lib/opencode-go-integration.ts";
 import { setQuotaCacheDir } from "./lib/quota-cache.ts";
+import {
+  formatRanking,
+  formatRemaining,
+  matchModels,
+  modelKey,
+  parseSwitchArgs,
+  rankModels,
+  type ProviderBudget,
+  type SwitchModel,
+} from "./lib/model-switch.ts";
 
 /* ───── Types ───── */
 
@@ -98,8 +108,17 @@ interface SessionState {
   extraQuotaUsage: QuotaSnapshot[];
 }
 
+interface RegistryModelLike {
+  provider: string;
+  id: string;
+  cost?: { input?: number; output?: number };
+  contextWindow?: number;
+}
+
 interface ModelRegistryLike {
   getApiKeyForProvider?(provider: string): Promise<unknown> | unknown;
+  getAvailable?(): RegistryModelLike[];
+  find?(provider: string, modelId: string): unknown;
 }
 
 /* ───── Helpers ───── */
@@ -688,7 +707,8 @@ export default function (pi: ExtensionAPI) {
   ];
 
   async function handleFooter(args: string, ctx: ExtensionCommandContext): Promise<void> {
-    const action = args.trim().toLowerCase();
+    const trimmed = args.trim();
+    const action = trimmed.toLowerCase();
     if (!action || action === "menu") {
       if (ctx.mode !== "tui") {
         ctx.ui.notify("Footer menu requires interactive mode", "error");
@@ -709,7 +729,10 @@ export default function (pi: ExtensionAPI) {
       return;
     }
 
-    switch (action) {
+    const verb = action.split(/\s+/)[0] ?? "";
+    const rest = trimmed.slice(verb.length).trim();
+
+    switch (verb) {
       case "toggle":
         await handleToggle("", ctx);
         return;
@@ -719,9 +742,94 @@ export default function (pi: ExtensionAPI) {
       case "settings":
         await handleSettings("", ctx);
         return;
+      case "switch":
+        await handleSwitch(rest, ctx);
+        return;
       default:
-        ctx.ui.notify("Usage: /footer [menu|toggle|path|settings]", "error");
+        ctx.ui.notify("Usage: /footer [menu|toggle|path|settings|switch <query>]", "error");
     }
+  }
+
+  /**
+   * `/footer switch [query] [--dry-run] [--exclude=provider]`.
+   *
+   * Rank the models the registry says are usable by how much allowance their
+   * provider has left, then move to the winner. One quota read per provider, not
+   * per model: the allowance belongs to the provider, and the disk cache means a
+   * preview and the switch that follows it share the same numbers.
+   */
+  async function handleSwitch(raw: string, ctx: ExtensionCommandContext): Promise<void> {
+    const { query, dryRun, excludeProviders } = parseSwitchArgs(raw);
+    const registry = (ctx as ExtensionContext & { modelRegistry?: ModelRegistryLike }).modelRegistry;
+    if (!registry?.getAvailable) {
+      ctx.ui.notify("This session exposes no model registry", "error");
+      return;
+    }
+
+    const models: SwitchModel[] = registry.getAvailable().map((model) => ({
+      provider: model.provider,
+      id: model.id,
+      cost: model.cost,
+      contextWindow: model.contextWindow,
+    }));
+    const candidates = matchModels(models, query, excludeProviders);
+    if (candidates.length === 0) {
+      ctx.ui.notify(`No model matches "${query}"`, "warning");
+      return;
+    }
+
+    const providers = [...new Set(candidates.map((model) => model.provider))];
+    const budgets: Record<string, ProviderBudget> = {};
+    await Promise.all(
+      providers.map(async (provider) => {
+        try {
+          const snapshot = await fetchQuota(provider, {});
+          if (!snapshot) {
+            budgets[provider] = {};
+            return;
+          }
+          if (snapshot.error) {
+            budgets[provider] = { error: snapshot.error };
+            return;
+          }
+          // The tightest window is the one that would stop the session.
+          budgets[provider] = {
+            usedPercent: snapshot.windows.reduce((worst, window) => Math.max(worst, window.usedPercent), 0),
+          };
+        } catch (error) {
+          budgets[provider] = { error: safeError(error) };
+        }
+      }),
+    );
+
+    const ranking = rankModels(candidates, budgets);
+    if (ranking.ranked.length === 0) {
+      ctx.ui.notify(
+        `No candidate has a quota reading.\n${formatRanking(ranking).join("\n")}`,
+        "warning",
+      );
+      return;
+    }
+
+    if (dryRun) {
+      ctx.ui.notify(formatRanking(ranking).join("\n"), "info");
+      return;
+    }
+
+    const winner = ranking.ranked[0]!;
+    const model = registry.find?.(winner.model.provider, winner.model.id);
+    if (!model) {
+      ctx.ui.notify(`Could not resolve ${modelKey(winner.model)}`, "error");
+      return;
+    }
+    if (!(await pi.setModel(model as Parameters<typeof pi.setModel>[0]))) {
+      ctx.ui.notify(`No credentials for ${modelKey(winner.model)}`, "error");
+      return;
+    }
+    // Repaint now: the rows above still name the previous model until an event
+    // arrives, and an idle session may not produce one for a while.
+    requestFooterRender();
+    ctx.ui.notify(`Switched to ${modelKey(winner.model)} — ${formatRemaining(winner)}`, "info");
   }
 
   async function handleToggle(_args: string, ctx: ExtensionCommandContext): Promise<void> {

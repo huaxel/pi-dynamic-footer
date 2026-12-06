@@ -16,6 +16,7 @@ pi install npm:@juanbenjumea/pi-dynamic-footer
 | `/footer toggle` | Show or hide the footer (remembered across sessions) |
 | `/footer path` | Toggle folder name or full path |
 | `/footer settings` | Configure segments, presets, and context zones |
+| `/footer switch <query>` | Move to the matching model whose provider has the most allowance left |
 
 The footer is enabled by default and replaces pi’s default footer. It adapts to narrow terminals by dropping lower-priority segments first.
 
@@ -138,6 +139,25 @@ Each window keeps its own label (`mistral Vibe━──45%`), and a provider who
 fetch fails shows the error (`mistral HTTP 401`) instead of a blank segment. A
 window at 0% is left out — an empty bar reads as a rendering fault — unless
 every window of that provider is empty.
+
+### Switching to the model with headroom
+
+`/footer switch <query>` ranks the models pi says are usable by how much of their
+provider's allowance is left, and switches to the best one. `/footer switch sonnet`
+answers "run Sonnet, but on the account that can afford it".
+
+- `<query>` is a case-insensitive substring of `provider/id`, so `sonnet`,
+  `mistral`, and `claude/sonnet-4-5` all work. Leave it empty to rank everything.
+- `--dry-run` prints the ranking instead of switching. `--exclude=provider` drops
+  a provider; repeat the flag to drop more.
+- Order is: most remaining allowance, then cheapest per million tokens, then
+  `provider/id`. Two models of one provider share an allowance, so the cheaper of
+  the two wins; a model that publishes no cost sorts after ones that do.
+- Ranking is per provider, at the tightest window, read once per provider through
+  the same cache the footer uses — so a preview and the switch that follows it
+  agree.
+- A provider with no reading is never guessed at. Those appear as `No meter:` (or
+  `Skipped (no reading):` with the reason) rather than entering the ranking.
 
 ## CodexBar integration
 
