@@ -23,6 +23,7 @@ import { join } from "node:path";
 import { createFileStorage, type Storage } from "../storage/index.js";
 import {
   mergeSettings,
+  settingsToOverride,
   validateSettingsOverride,
   type SettingsOverride,
 } from "./domain.js";
@@ -43,6 +44,8 @@ export type SettingsScope = "global" | "project";
 
 export interface ScopedSettings {
   config: SettingsConfig;
+  /** The global config before the project layer, which a project save diffs against. */
+  globalConfig: SettingsConfig;
   scope: SettingsScope;
   /** Where a save belongs: the project storage when it governs, else global. */
   storage: Storage;
@@ -68,7 +71,13 @@ export async function loadScopedSettings(options: {
     onCorrupt: options.onGlobalCorrupt,
   });
   if (!options.projectDir) {
-    return { config: globalConfig, scope: "global", storage: options.globalStorage, fromProject: false };
+    return {
+      config: globalConfig,
+      globalConfig,
+      scope: "global",
+      storage: options.globalStorage,
+      fromProject: false,
+    };
   }
 
   const projectStorage = createFileStorage({ dir: options.projectDir });
@@ -84,25 +93,50 @@ export async function loadScopedSettings(options: {
       })
       .load();
   } catch {
-    return { config: globalConfig, scope: "global", storage: options.globalStorage, fromProject: false };
+    return {
+      config: globalConfig,
+      globalConfig,
+      scope: "global",
+      storage: options.globalStorage,
+      fromProject: false,
+    };
   }
   if (corrupt) {
-    return { config: globalConfig, scope: "global", storage: options.globalStorage, fromProject: false };
+    return {
+      config: globalConfig,
+      globalConfig,
+      scope: "global",
+      storage: options.globalStorage,
+      fromProject: false,
+    };
   }
 
   const override: SettingsOverride = validateSettingsOverride(raw);
   return {
     config: mergeSettings(globalConfig, override),
+    globalConfig,
     scope: "project",
     storage: projectStorage,
     fromProject: true,
   };
 }
 
-/** Save into the scope that governs the session. */
+/**
+ * Save into the scope that governs the session.
+ *
+ * A project file gets the override, not the merged config: writing everything
+ * would pin every inherited key at its current global value the moment the user
+ * toggles one setting, and the project would stop following the global file.
+ */
 export async function saveScopedSettings(
   config: SettingsConfig,
   scoped: ScopedSettings,
 ): Promise<void> {
-  await saveSettings(config, scoped.storage);
+  if (scoped.scope !== "project") {
+    await saveSettings(config, scoped.storage);
+    return;
+  }
+  await scoped.storage
+    .json<SettingsOverride>("settings")
+    .save(settingsToOverride(scoped.globalConfig, config));
 }

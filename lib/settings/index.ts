@@ -18,6 +18,7 @@ export {
   validateSettings,
   validateSettingsOverride,
   mergeSettings,
+  settingsToOverride,
   migrateSettings,
   updateSetting,
   type SettingsOverride,

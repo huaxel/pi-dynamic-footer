@@ -161,6 +161,7 @@ export default function (pi: ExtensionAPI) {
   // Which file the session's settings came from, and where an edit belongs.
   let settingsScope: ScopedSettings = {
     config: createDefaultSettings(),
+    globalConfig: createDefaultSettings(),
     scope: "global",
     storage,
     fromProject: false,
@@ -378,6 +379,7 @@ export default function (pi: ExtensionAPI) {
     } catch {
       settingsScope = {
         config: createDefaultSettings(),
+        globalConfig: createDefaultSettings(),
         scope: "global",
         storage,
         fromProject: false,

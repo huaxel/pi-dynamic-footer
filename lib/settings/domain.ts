@@ -157,6 +157,65 @@ export function mergeSettings(base: SettingsConfig, override: SettingsOverride):
   return next;
 }
 
+/**
+ * The override that reproduces `config` from `base`.
+ *
+ * A project file is overrides, so saving the merged config into it would freeze
+ * every inherited key at its current global value the first time the user
+ * toggles one setting — the project would stop following global changes it never
+ * mentioned. This keeps the file a delta instead.
+ *
+ * `mergeSettings` applies a preset to every segment before the explicit ones, so
+ * the comparison starts from that same post-preset state: a segment the preset
+ * flipped and the user flipped back is still a difference and must be written.
+ *
+ * Aliases are additive in `mergeSettings` and an override cannot remove one, so
+ * a deleted alias stays inherited rather than being written as a removal the
+ * reader would silently ignore.
+ */
+export function settingsToOverride(
+  base: SettingsConfig,
+  config: SettingsConfig,
+): SettingsOverride {
+  const presetChanged = config.preset !== base.preset;
+  const effective = presetChanged ? applyPreset(base, config.preset) : base;
+  const override: SettingsOverride = {};
+  if (presetChanged) override.preset = config.preset;
+
+  const segments: Partial<Record<SegmentKey, boolean>> = {};
+  for (const key of Object.keys(effective.segments) as SegmentKey[]) {
+    if (config.segments[key] !== effective.segments[key]) {
+      segments[key] = config.segments[key];
+    }
+  }
+  if (Object.keys(segments).length > 0) override.segments = segments;
+
+  const zones: Partial<{ expert: number; warning: number }> = {};
+  if (config.contextZones.expert !== effective.contextZones.expert) {
+    zones.expert = config.contextZones.expert;
+  }
+  if (config.contextZones.warning !== effective.contextZones.warning) {
+    zones.warning = config.contextZones.warning;
+  }
+  if (Object.keys(zones).length > 0) override.contextZones = zones;
+
+  if (config.showFullPath !== effective.showFullPath) {
+    override.showFullPath = config.showFullPath;
+  }
+  if (config.footerEnabled !== effective.footerEnabled) {
+    override.footerEnabled = config.footerEnabled;
+  }
+
+  const aliases: Record<string, string> = {};
+  const inherited = effective.providerAliases ?? {};
+  for (const [from, to] of Object.entries(config.providerAliases ?? {})) {
+    if (inherited[from] !== to) aliases[from] = to;
+  }
+  if (Object.keys(aliases).length > 0) override.providerAliases = aliases;
+
+  return override;
+}
+
 function hasOwn(value: Record<string, unknown>, key: string): boolean {
   return Object.prototype.hasOwnProperty.call(value, key);
 }

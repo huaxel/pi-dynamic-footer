@@ -99,7 +99,10 @@ zones inherit unless overridden — a project `expert` above the inherited
 `warning` is clamped down to it. A `preset` applies first, so an explicit
 `segments` entry beside it wins. `/footer settings` edits the file that governs
 the session and says so when that is the project file, so a change never looks
-global when it is not.
+global when it is not. An edit in a project writes back **only what that project
+changes**, so its file stays a delta and keeps following global changes it never
+mentioned. One limit: an override cannot remove an inherited alias, so a project
+alias is additive on disk too.
 
 The file is read only when pi trusts the project: `ctx.isProjectTrusted()` covers
 saved decisions, `defaultProjectTrust`, and `--approve`. A cloned repository

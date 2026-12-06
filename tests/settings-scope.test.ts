@@ -6,8 +6,10 @@ import test from "node:test";
 
 import {
   mergeSettings,
+  settingsToOverride,
   validateSettings,
   validateSettingsOverride,
+  type SettingsOverride,
 } from "../lib/settings/domain.ts";
 import {
   createMemorySettingsStorage,
@@ -129,6 +131,37 @@ test("a project file is laid over the global one, and saves go to it", async () 
   }
 });
 
+test("a save in a project writes the override, not a frozen copy", async () => {
+  const dir = makeTempDir();
+  try {
+    const projectDir = projectSettingsDir(dir, ".pi");
+    const globalStorage = createMemorySettingsStorage();
+    await saveSettings(globalConfig(), globalStorage);
+
+    const projectStorage = createFileStorage({ dir: projectDir });
+    await projectStorage.json("settings").save({ segments: { cost: true } });
+
+    const scoped = await loadScopedSettings({ globalStorage, projectDir });
+    await saveScopedSettings({ ...scoped.config, showFullPath: true }, scoped);
+
+    // Only what this project actually changes is written: a merged snapshot
+    // would pin every inherited key the moment the user toggles one setting.
+    const written = await projectStorage.json<Record<string, unknown>>("settings").load();
+    assert.deepEqual(written, { segments: { cost: true }, showFullPath: true });
+
+    // The point of staying a delta: a later global change still reaches the project.
+    await saveSettings(
+      { ...globalConfig(), segments: { ...globalConfig().segments, git: false } },
+      globalStorage,
+    );
+    const reread = await loadScopedSettings({ globalStorage, projectDir });
+    assert.equal(reread.config.segments.git, false);
+    assert.equal(reread.config.segments.cost, true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("an unreadable project file leaves the global config in charge", async () => {
   const dir = makeTempDir();
   try {
@@ -156,4 +189,111 @@ test("hasProjectSettings is false for a project without the file", () => {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+/* ───── Round trip: what a save writes must reload to the same config ───── */
+
+test("a segment the preset flips and the user flips back is still written", () => {
+  const base = globalConfig(); // standard: git on
+  const merged = mergeSettings(base, { preset: "minimal" }); // minimal turns git off
+  const toggled = { ...merged, segments: { ...merged.segments, git: true } };
+
+  // Diffing against the raw base would miss this: git matches the global value
+  // even though reloading the file would put it back to the preset's `false`.
+  const saved = settingsToOverride(base, toggled);
+  assert.equal(saved.preset, "minimal");
+  assert.equal(saved.segments?.git, true);
+
+  const reread = validateSettingsOverride(JSON.parse(JSON.stringify(saved)));
+  assert.deepEqual(mergeSettings(base, reread), toggled);
+});
+
+test("a save that changes nothing writes nothing", () => {
+  const base = globalConfig();
+  assert.deepEqual(settingsToOverride(base, base), {});
+  // And diffing a merged config twice is stable.
+  const merged = mergeSettings(base, { segments: { cost: true }, providerAliases: { mine: "grok" } });
+  const once = settingsToOverride(base, merged);
+  assert.deepEqual(settingsToOverride(base, mergeSettings(base, once)), once);
+});
+
+test("every merged config survives a save and a reload, across the setting space", () => {
+  const presets: Array<SettingsOverride["preset"]> = [
+    undefined,
+    "minimal",
+    "standard",
+    "verbose",
+    "performance",
+  ];
+  const segmentSets: Array<SettingsOverride["segments"]> = [
+    undefined,
+    { tps: true },
+    { tps: false, cost: false },
+    { git: false, tps: true, cost: true },
+  ];
+  const zoneSets: Array<SettingsOverride["contextZones"]> = [
+    undefined,
+    { expert: 95 },
+    { warning: 40 },
+    { expert: 80, warning: 80 },
+    { expert: 20, warning: 30 },
+    { expert: 85, warning: 85 },
+  ];
+  const bools: Array<boolean | undefined> = [undefined, true, false];
+  const aliasSets: Array<SettingsOverride["providerAliases"]> = [
+    undefined,
+    { "my-claude": "claude" },
+    { vibe: "codex" },
+  ];
+
+  let cases = 0;
+  for (const preset of presets) {
+    for (const segmentSet of segmentSets) {
+      for (const zoneSet of zoneSets) {
+        for (const showFullPath of bools) {
+          for (const footerEnabled of bools) {
+            for (const aliasSet of aliasSets) {
+              const override: SettingsOverride = {};
+              if (preset) override.preset = preset;
+              if (segmentSet) override.segments = segmentSet;
+              if (zoneSet) override.contextZones = zoneSet;
+              if (showFullPath !== undefined) override.showFullPath = showFullPath;
+              if (footerEnabled !== undefined) override.footerEnabled = footerEnabled;
+              if (aliasSet) override.providerAliases = aliasSet;
+
+              const base = globalConfig();
+              const merged = mergeSettings(base, override);
+              // Exactly what the save path does: diff, serialise, re-validate, re-merge.
+              const saved = settingsToOverride(base, merged);
+              const reread = mergeSettings(
+                base,
+                validateSettingsOverride(JSON.parse(JSON.stringify(saved))),
+              );
+              assert.deepEqual(
+                reread,
+                merged,
+                `preset=${preset} segments=${JSON.stringify(segmentSet)} zones=${JSON.stringify(zoneSet)}`,
+              );
+              cases++;
+            }
+          }
+        }
+      }
+    }
+  }
+  assert.equal(cases, presets.length * segmentSets.length * zoneSets.length * 9 * aliasSets.length);
+});
+
+test("a save with no project file still writes the whole config", async () => {
+  const globalStorage = createMemorySettingsStorage();
+  await saveSettings(globalConfig(), globalStorage);
+  const scoped = await loadScopedSettings({ globalStorage, projectDir: null });
+
+  await saveScopedSettings({ ...scoped.config, showFullPath: true }, scoped);
+  const written = await globalStorage.json<Record<string, unknown>>("settings").load();
+  // The global file is the base, not a delta: it must be complete.
+  assert.equal(written.showFullPath, true);
+  assert.equal(typeof written.segments, "object");
+  assert.deepEqual(written.contextZones, { expert: 60, warning: 90 });
+  assert.deepEqual(written.providerAliases, { vibe: "mistral" });
 });
