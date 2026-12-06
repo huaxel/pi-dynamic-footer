@@ -26,6 +26,13 @@ export interface SettingsConfig {
   showFullPath?: boolean;
   /** Whether the observability footer is installed at session start. */
   footerEnabled?: boolean;
+  /**
+   * Extra pi-provider-id → metered-provider mappings, applied before the
+   * built-in ones, so a pi extension that registers a new provider id gets a
+   * quota bar without waiting for a release. Keys are pi provider ids; values
+   * name a provider the footer can meter.
+   */
+  providerAliases?: Record<string, string>;
 }
 
 export interface SettingsListItem {

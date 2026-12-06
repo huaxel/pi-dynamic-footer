@@ -76,17 +76,35 @@ const CLAUDE_CODE_PROVIDER = "claude-code";
  * from the same Mistral account and the Mistral fetcher reports both of that
  * account's monthly budgets, so its id belongs to the same meter rather than to
  * an un-metered provider of its own.
+ *
+ * These are defaults, not the whole table: `providerAliases` in the footer
+ * settings adds to them and wins on a collision, so the next pi extension that
+ * registers an id of its own does not need a release to get a bar.
  */
-const PROVIDER_ALIASES: Record<string, string> = {
+export const PROVIDER_ALIASES: Record<string, string> = {
   [CLAUDE_CODE_PROVIDER]: "claude",
   vibe: "mistral",
   "vibe-acp": "mistral",
 };
 
+/**
+ * Where user aliases come from. A source rather than a snapshot because the
+ * footer loads settings after the first render and edits them while a session
+ * runs; reading on each lookup keeps one copy of the truth.
+ */
+let aliasSource: (() => Record<string, string> | undefined) | undefined;
+
+/** Point the alias lookup at the live settings. `undefined` restores the defaults. */
+export function setProviderAliasSource(
+  source: (() => Record<string, string> | undefined) | undefined,
+): void {
+  aliasSource = source;
+}
+
 export function detectProvider(providerId: string): string | null {
-  const alias = typeof providerId === "string"
-    ? PROVIDER_ALIASES[providerId.trim().toLowerCase()]
-    : undefined;
+  if (typeof providerId !== "string") return detectSharedProvider(providerId);
+  const id = providerId.trim().toLowerCase();
+  const alias = aliasSource?.()?.[id] ?? PROVIDER_ALIASES[id];
   return alias ?? detectSharedProvider(providerId);
 }
 

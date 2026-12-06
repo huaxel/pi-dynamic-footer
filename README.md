@@ -60,6 +60,29 @@ Context thresholds default to 70% (expert) and 85% (warning). The expert thresho
 
 Set `PI_OBS_SHOW_FULL_PATH=1` to start with the full home-relative working-directory path enabled.
 
+### Provider aliases
+
+A pi extension can register a provider id the footer does not know, which would
+leave that provider with no quota bar at all. Add it to `providerAliases` in
+`~/.pi/agent/observability/settings.json` — or
+`$PI_CODING_AGENT_DIR/observability/settings.json` when that is set — and point
+it at a provider the footer can meter:
+
+```json
+{
+  "providerAliases": { "my-claude": "claude", "some-acp-agent": "mistral" }
+}
+```
+
+Keys are pi provider ids, matched exactly after trimming and lowercasing — never
+by prefix. Values name either a shared-fetcher provider (`claude`, `codex`,
+`mistral`, `zai`, …) or a CodexBar id. Your entries are applied before the
+built-in ones (`claude-code` → `claude`, `vibe`/`vibe-acp` → `mistral`), so a
+mapping of your own wins, including over those defaults. A value naming nothing
+meterable is not rejected at load: the bar reports the fetcher's error instead of
+vanishing. `/footer settings` does not edit this map — it is a record, not a
+toggle.
+
 ### Tracking more than the active provider
 
 The usage bar reports the provider of the selected model: that is the meter the

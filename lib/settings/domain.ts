@@ -66,8 +66,9 @@ export function validateSettings(raw: unknown): SettingsConfig {
   const footerEnabled = typeof r.footerEnabled === "boolean"
     ? r.footerEnabled
     : DEFAULT_SETTINGS.footerEnabled;
+  const providerAliases = validateProviderAliases(r.providerAliases);
 
-  return { version: 1, preset, segments, contextZones, showFullPath, footerEnabled };
+  return { version: 1, preset, segments, contextZones, showFullPath, footerEnabled, providerAliases };
 }
 
 export function migrateSettings(raw: unknown): SettingsConfig {
@@ -163,6 +164,24 @@ function validateSegments(raw: unknown): Record<SegmentKey, boolean> {
     }
   }
   return segments;
+}
+
+/**
+ * Aliases map a pi provider id to a provider the footer can meter. Shape only:
+ * the target is resolved against the built-in provider table at lookup time, so
+ * a name this file cannot know (a CodexBar id) is not rejected here.
+ */
+function validateProviderAliases(raw: unknown): Record<string, string> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const aliases: Record<string, string> = {};
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    const from = key.trim().toLowerCase();
+    const to = typeof value === "string" ? value.trim().toLowerCase() : "";
+    // A self-map would shadow the provider's own fetcher with nothing.
+    if (!from || !to || from === to) continue;
+    aliases[from] = to;
+  }
+  return aliases;
 }
 
 function validateZones(raw: unknown): { expert: number; warning: number } {

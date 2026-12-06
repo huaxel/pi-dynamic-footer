@@ -50,6 +50,7 @@ import {
   autoUsageProviders,
   fetchQuota,
   resolveExtraUsageProviders,
+  setProviderAliasSource,
   visibleExtraUsage,
   safeError,
   loadAuthJson,
@@ -152,6 +153,10 @@ export default function (pi: ExtensionAPI) {
 
   /** Last successful snapshot per extra provider, so a failed refresh is not a vanishing bar. */
   const lastGoodExtras = new Map<string, QuotaSnapshot>();
+
+  // `providerAliases` in settings extends the built-in table, so a pi extension
+  // that registers a provider id of its own gets a bar without a release.
+  setProviderAliasSource(() => state.settings.providerAliases);
 
   /**
    * Providers to track in addition to the active model's own.
