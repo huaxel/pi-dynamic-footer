@@ -35,6 +35,12 @@ test("detectProvider maps aliases and canonical names via delegation", () => {
   assert.equal(detectProvider(""), null);
 });
 
+test("detectProvider maps pi extension provider ids to the provider that meters them", () => {
+  // `claude-code` is registered by a pi extension rather than by the shared
+  // fetcher, so without this mapping it could not resolve to a bar.
+  assert.equal(detectProvider("claude-code"), "claude");
+});
+
 test("fetchQuota delegates Claude usage fetching to shared package", async () => {
   const resetTime = new Date(Date.now() + 3600_000).toISOString();
   const mockFetch: typeof fetch = async (input, init) => {

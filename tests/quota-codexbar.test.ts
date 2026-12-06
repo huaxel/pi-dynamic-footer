@@ -19,6 +19,7 @@ import {
 import {
   autoUsageProviders,
   fetchQuota,
+  resolveExtraUsageProviders,
   resolveUsageSource,
 } from "../lib/quota-provider.ts";
 
@@ -98,6 +99,34 @@ function withBinary<T>(bin: string, run: () => Promise<T>): Promise<T> {
     resetCodexbarState();
   });
 }
+
+test("Claude Code uses enabled CodexBar Claude before Pi's Anthropic credentials", async () => {
+  const dir = makeTempDir();
+  try {
+    const fake = writeFakeBinary(dir, { stdout: CLAUDE_PAYLOAD });
+    let builtinCalls = 0;
+    await withCodexbarConfig(dir, ["claude"], () =>
+      withBinary(fake.bin, async () => {
+        const snapshot = await fetchQuota("claude-code", {
+          source: "auto",
+          apiKey: "pi-anthropic-test-token",
+          fetchImpl: async () => {
+            builtinCalls++;
+            return Response.json({ five_hour: { utilization: 0.4 } });
+          },
+        });
+        assert.equal(snapshot?.windows[0]?.usedPercent, 9);
+        assert.equal(builtinCalls, 0);
+        assert.equal(readFileSync(fake.argvFile, "utf8").trim(), "usage --provider claude --format json --no-color");
+      }));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("Claude Code does not get a duplicate Claude quota bar in auto discovery", () => {
+  assert.deepEqual(resolveExtraUsageProviders("auto", "claude-code", ["claude", "codex"]), ["codex"]);
+});
 
 /* ───── Provider mapping ───── */
 

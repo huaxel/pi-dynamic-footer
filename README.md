@@ -113,6 +113,12 @@ never asked for.
 | `PI_OBS_USAGE_SOURCE=codexbar` | Prefer CodexBar's numbers, keep the shared fetcher as insurance |
 | `PI_OBS_CODEXBAR_BIN` | Absolute path to the CLI when it is not on `PATH` |
 
+For Pi's `claude-code` provider, enable **Claude** in CodexBar to show its quota
+as the active bar. In `auto` mode the footer prefers CodexBar for this provider
+because Claude Code manages its own login, which can differ from Pi's Anthropic
+login. If CodexBar is unavailable or has no reading, the footer tries its built-in
+Claude fetcher, which may use a different account.
+
 CodexBar supplies the windows, the labels it shows in its own app, and the
 reset countdown. Providers that report credits instead of percentages
 (OpenRouter) become a used/total bar. A provider CodexBar fails on reports its

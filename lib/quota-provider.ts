@@ -12,7 +12,7 @@
 
 import { createHash } from "node:crypto";
 import {
-  detectProvider,
+  detectProvider as detectSharedProvider,
   fetchProviderUsage,
   PROVIDER_FETCHERS,
   fetchOpencodeGoUsage as fetchSharedOpencodeGoUsage,
@@ -66,8 +66,15 @@ export interface FooterQuotaFetchOptions extends QuotaFetchOptions {
    */
   explicit?: boolean;
 }
+const CLAUDE_CODE_PROVIDER = "claude-code";
+
+export function detectProvider(providerId: string): string | null {
+  return typeof providerId === "string" && providerId.trim().toLowerCase() === CLAUDE_CODE_PROVIDER
+    ? "claude"
+    : detectSharedProvider(providerId);
+}
+
 export {
-  detectProvider,
   fetchProviderUsage,
   parseOpenCodeGoDashboard,
   resolveAuthValue,
@@ -244,7 +251,8 @@ export function autoUsageProviders(
 export function authenticatedUsageProviders(auth: Record<string, unknown> = {}): string[] {
   const canonical: string[] = [];
   for (const [piProvider, entry] of Object.entries(auth)) {
-    const provider = detectProvider(piProvider);
+    // Claude Code owns its login; its Pi auth entry is only a marker.
+    const provider = detectSharedProvider(piProvider);
     if (!provider || !PROVIDER_FETCHERS[provider]) continue;
     if (!hasStoredCredential(entry)) continue;
     if (!canonical.includes(provider)) canonical.push(provider);
@@ -322,14 +330,20 @@ export async function fetchQuota(piProvider: string, options: FooterQuotaFetchOp
   const key = detectProvider(piProvider);
   const requested = piProvider.trim().toLowerCase();
 
-  if (source === "codexbar") {
+  // Claude Code manages its own login, which can differ from Pi's Anthropic
+  // account. Let enabled CodexBar supply the meter rather than asking Pi first.
+  const preferClaudeCode = source === "auto" && requested === CLAUDE_CODE_PROVIDER &&
+    (options.explicit || isCodexbarEnabled("claude"));
+  if (source === "codexbar" || preferClaudeCode) {
     // Prefer CodexBar's numbers, but keep the shared fetcher as insurance: on
     // Linux some CodexBar strategies are macOS-only where the fetcher's API
     // reads work.
     // Only the CLI budget is forwarded: the footer's `timeoutMs` bounds an HTTP
     // fetch, and CodexBar's web sources legitimately take longer than that.
     const fromCodexbar = await fetchCodexbarUsage(key ?? requested, { force: options.force });
-    if (fromCodexbar && !fromCodexbar.error) return fromCodexbar;
+    if (fromCodexbar && !fromCodexbar.error && (!preferClaudeCode || fromCodexbar.windows.length > 0)) {
+      return fromCodexbar;
+    }
     const fromBuiltin = key ? await fetchBuiltinQuota(key, options) : null;
     return fromBuiltin ?? fromCodexbar;
   }
