@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.7.3] - 2026-12-06
+
+### Fixed
+
+- `PI_OBS_SHOW_FULL_PATH=1` no longer ends up in a settings file. The override was
+  merged into the loaded config, so the next `/footer toggle` or settings edit
+  saved it as if the user had chosen it — and in a project it was written into
+  that project's file. The pin is now applied when rendering and never persisted;
+  `/footer path` says so when the session is pinned.
+
 ## [0.7.2] - 2026-12-06
 
 ### Fixed
