@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.7.2] - 2026-12-06
+
+### Fixed
+
+- A save made inside a trusted project no longer replaces its
+  `.pi/observability/settings.json` with the whole merged config. The footer
+  writes back only what that project changes, so the file stays an override and
+  keeps following global settings it never mentioned. A segment flipped by a
+  `preset` and then flipped back by hand is still recorded, since reloading
+  without it would restore the preset's value. Removing an inherited provider
+  alias remains unexpressible in an override, and the README says so.
+
 ## [0.7.1] - 2026-12-06
 
 ### Changed
