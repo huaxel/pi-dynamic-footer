@@ -162,6 +162,14 @@ are read from `codexbar usage --provider <id> --format json`; the bulk
 `--provider all` is never used, since it takes ~30s and the footer refreshes
 every five minutes.
 
+A snapshot read through CodexBar is written to
+`<agent dir>/observability/cache/quota-<provider>.json` and reused for five
+minutes, so a second pi session — or the same one after a restart — does not
+spawn the CLI again for numbers it already has. A refresh from the periodic tick
+writes through the cache rather than reading it. Failures are never cached, so a
+provider that timed out is retried on the next tick instead of being pinned for
+the full window; deleting the directory is always safe.
+
 ## Development
 
 ```bash

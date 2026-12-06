@@ -34,6 +34,7 @@ import {
 } from "@juanbenjumea/pi-provider-usage-fetcher";
 import { readOpencodeGoQuotaState } from "./opencode-go-integration.ts";
 import { fetchCodexbarUsage, isCodexbarEnabled, readCodexbarEnabledProviders } from "./codexbar-quota.ts";
+import { readCachedQuota, writeCachedQuota } from "./quota-cache.ts";
 
 export type { QuotaWindow, QuotaSnapshot, QuotaFetchOptions };
 
@@ -374,7 +375,7 @@ export async function fetchQuota(piProvider: string, options: FooterQuotaFetchOp
     // reads work.
     // Only the CLI budget is forwarded: the footer's `timeoutMs` bounds an HTTP
     // fetch, and CodexBar's web sources legitimately take longer than that.
-    const fromCodexbar = await fetchCodexbarUsage(key ?? requested, { force: options.force });
+    const fromCodexbar = await fetchCodexbarCached(key ?? requested, options.force);
     if (fromCodexbar && !fromCodexbar.error && (!preferClaudeCode || fromCodexbar.windows.length > 0)) {
       return fromCodexbar;
     }
@@ -387,7 +388,29 @@ export async function fetchQuota(piProvider: string, options: FooterQuotaFetchOp
 
   const fallback = key ?? requested;
   if (!options.explicit && !isCodexbarEnabled(fallback)) return null;
-  return fetchCodexbarUsage(fallback, { force: options.force });
+  return fetchCodexbarCached(fallback, options.force);
+}
+
+/**
+ * CodexBar through the cross-process cache.
+ *
+ * A snapshot another session already paid for is served from disk unless the
+ * caller forces a refresh; a real reading is written back for the next session.
+ * Errors are not cached, so a failed provider retries on the next tick.
+ */
+async function fetchCodexbarCached(
+  provider: string,
+  force: boolean | undefined,
+): Promise<QuotaSnapshot | null> {
+  if (!force) {
+    const cached = await readCachedQuota(provider);
+    if (cached) return cached;
+  }
+  const snapshot = await fetchCodexbarUsage(provider, { force });
+  if (snapshot && !snapshot.error && snapshot.windows.length > 0) {
+    await writeCachedQuota(provider, snapshot);
+  }
+  return snapshot;
 }
 
 /** One provider through the shared fetcher, with its credential-keyed cache. */

@@ -21,6 +21,8 @@
 
  */
 
+import { join } from "node:path";
+
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import type {
   ExtensionAPI,
@@ -57,6 +59,7 @@ import {
   type QuotaSnapshot,
 } from "./lib/quota-provider.ts";
 import { registerOpencodeGoRefresh } from "./lib/opencode-go-integration.ts";
+import { setQuotaCacheDir } from "./lib/quota-cache.ts";
 
 /* ───── Types ───── */
 
@@ -127,6 +130,10 @@ export default function (pi: ExtensionAPI) {
   const storage: Storage = createFileStorage({
     dir: getDefaultObservabilityDir(),
   });
+
+  // Quota snapshots are shared between sessions through a cache beside the
+  // settings, so a second pane does not spawn CodexBar for numbers already read.
+  setQuotaCacheDir(join(getDefaultObservabilityDir(), "cache"));
 
   let quotaEpoch = 0;
   let requestFooterRender = () => {};
