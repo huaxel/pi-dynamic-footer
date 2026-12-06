@@ -102,13 +102,17 @@ jobs:
       # names instead of inferring a filename. Without this, a publish "succeeds"
       # while every install and `pi update --extensions` fails until the CDN
       # catches up — the 0.6.0 rollout did exactly that.
+      #
+      # The wait is measured, not guessed: 0.7.0 became fetchable after 276s and
+      # 0.7.1 after 378s, so a 600s budget left a normal release at 63% of its
+      # allowance. 900s is roughly 2.4x the worst observed lag.
       - name: Verify the published artifact is downloadable
         run: |
           set -euo pipefail
           PKG=$(node -p "require('./package.json').name")
           VER=$(node -p "require('./package.json').version")
           ENCODED=$(node -e "process.stdout.write(encodeURIComponent(process.argv[1]))" "$PKG")
-          deadline=$((SECONDS + 600))
+          deadline=$((SECONDS + 900))
           echo "waiting for ${PKG}@${VER} to become downloadable"
           while [ "$SECONDS" -lt "$deadline" ]; do
             manifest=$(curl -fsS "https://registry.npmjs.org/${ENCODED}/${VER}" || true)
