@@ -9,7 +9,7 @@ import {
   detectProvider,
   setProviderAliasSource,
 } from "../lib/quota-provider.ts";
-import { validateSettings } from "../lib/settings/domain.ts";
+import { mergeSettings, validateSettings, validateSettingsOverride } from "../lib/settings/domain.ts";
 import {
   createMemorySettingsStorage,
   loadSettings,
@@ -66,6 +66,19 @@ test("a settings alias wins over a built-in one", () => {
     setProviderAliasSource(() => ({ vibe: "grok" }));
     assert.equal(detectProvider("vibe"), "grok");
     assert.equal(detectProvider("vibe-acp"), "mistral");
+  } finally {
+    setProviderAliasSource(undefined);
+  }
+});
+
+test("removing a global settings alias in a project restores the built-in lookup", () => {
+  const global = validateSettings({ providerAliases: { vibe: "codex" } });
+  const project = mergeSettings(global, validateSettingsOverride({ providerAliases: { vibe: null } }));
+  try {
+    setProviderAliasSource(() => global.providerAliases);
+    assert.equal(detectProvider("vibe"), "codex");
+    setProviderAliasSource(() => project.providerAliases);
+    assert.equal(detectProvider("vibe"), "mistral");
   } finally {
     setProviderAliasSource(undefined);
   }

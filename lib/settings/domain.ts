@@ -91,7 +91,8 @@ export interface SettingsOverride {
   contextZones?: Partial<{ expert: number; warning: number }>;
   showFullPath?: boolean;
   footerEnabled?: boolean;
-  providerAliases?: Record<string, string>;
+  // Null removes a global alias without disabling built-in provider mappings.
+  providerAliases?: Record<string, string | null>;
 }
 
 /** The keys a project file actually sets, validated; unknown keys are dropped. */
@@ -121,7 +122,7 @@ export function validateSettingsOverride(raw: unknown): SettingsOverride {
   }
   if (typeof r.showFullPath === "boolean") override.showFullPath = r.showFullPath;
   if (typeof r.footerEnabled === "boolean") override.footerEnabled = r.footerEnabled;
-  if (hasOwn(r, "providerAliases")) override.providerAliases = validateProviderAliases(r.providerAliases);
+  if (hasOwn(r, "providerAliases")) override.providerAliases = validateProviderAliases(r.providerAliases, true);
 
   return override;
 }
@@ -152,7 +153,12 @@ export function mergeSettings(base: SettingsConfig, override: SettingsOverride):
   if (typeof override.showFullPath === "boolean") next.showFullPath = override.showFullPath;
   if (typeof override.footerEnabled === "boolean") next.footerEnabled = override.footerEnabled;
   if (override.providerAliases) {
-    next.providerAliases = { ...next.providerAliases, ...override.providerAliases };
+    const aliases = new Map(Object.entries(next.providerAliases ?? {}));
+    for (const [from, to] of Object.entries(override.providerAliases)) {
+      if (to === null) aliases.delete(from);
+      else aliases.set(from, to);
+    }
+    next.providerAliases = Object.fromEntries(aliases);
   }
   return next;
 }
@@ -169,13 +175,13 @@ export function mergeSettings(base: SettingsConfig, override: SettingsOverride):
  * the comparison starts from that same post-preset state: a segment the preset
  * flipped and the user flipped back is still a difference and must be written.
  *
- * Aliases are additive in `mergeSettings` and an override cannot remove one, so
- * a deleted alias stays inherited rather than being written as a removal the
- * reader would silently ignore.
+ * An explicit alias removal stays written even if the global file has no
+ * matching alias today, so a later global addition does not undo the removal.
  */
 export function settingsToOverride(
   base: SettingsConfig,
   config: SettingsConfig,
+  previousAliases?: SettingsOverride["providerAliases"],
 ): SettingsOverride {
   const presetChanged = config.preset !== base.preset;
   const effective = presetChanged ? applyPreset(base, config.preset) : base;
@@ -206,12 +212,19 @@ export function settingsToOverride(
     override.footerEnabled = config.footerEnabled;
   }
 
-  const aliases: Record<string, string> = {};
-  const inherited = effective.providerAliases ?? {};
-  for (const [from, to] of Object.entries(config.providerAliases ?? {})) {
-    if (inherited[from] !== to) aliases[from] = to;
+  const aliases = new Map<string, string | null>();
+  const inherited = new Map(Object.entries(effective.providerAliases ?? {}));
+  const current = new Map(Object.entries(config.providerAliases ?? {}));
+  for (const [from, to] of current) {
+    if (inherited.get(from) !== to) aliases.set(from, to);
   }
-  if (Object.keys(aliases).length > 0) override.providerAliases = aliases;
+  for (const from of inherited.keys()) {
+    if (!current.has(from)) aliases.set(from, null);
+  }
+  for (const [from, to] of Object.entries(previousAliases ?? {})) {
+    if (to === null && !current.has(from)) aliases.set(from, null);
+  }
+  if (aliases.size > 0) override.providerAliases = Object.fromEntries(aliases);
 
   return override;
 }
@@ -318,17 +331,23 @@ function validateSegments(raw: unknown): Record<SegmentKey, boolean> {
  * the target is resolved against the built-in provider table at lookup time, so
  * a name this file cannot know (a CodexBar id) is not rejected here.
  */
-function validateProviderAliases(raw: unknown): Record<string, string> {
+function validateProviderAliases(raw: unknown): Record<string, string>;
+function validateProviderAliases(raw: unknown, allowRemovals: true): Record<string, string | null>;
+function validateProviderAliases(raw: unknown, allowRemovals = false): Record<string, string | null> {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
-  const aliases: Record<string, string> = {};
+  const aliases = new Map<string, string | null>();
   for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
     const from = key.trim().toLowerCase();
+    if (!from) continue;
+    if (allowRemovals && value === null) {
+      aliases.set(from, null);
+      continue;
+    }
     const to = typeof value === "string" ? value.trim().toLowerCase() : "";
     // A self-map would shadow the provider's own fetcher with nothing.
-    if (!from || !to || from === to) continue;
-    aliases[from] = to;
+    if (to && from !== to) aliases.set(from, to);
   }
-  return aliases;
+  return Object.fromEntries(aliases);
 }
 
 function validateZones(raw: unknown): { expert: number; warning: number } {

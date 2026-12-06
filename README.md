@@ -103,8 +103,13 @@ zones inherit unless overridden — a project `expert` above the inherited
 the session and says so when that is the project file, so a change never looks
 global when it is not. An edit in a project writes back **only what that project
 changes**, so its file stays a delta and keeps following global changes it never
-mentioned. One limit: an override cannot remove an inherited alias, so a project
-alias is additive on disk too.
+mentioned.
+
+To remove a global alias in one project, set its value to `null` in the project
+file, for example `{"providerAliases":{"my-claude":null}}`. The removal survives
+footer settings edits and later global alias changes. It only removes the global
+settings entry: built-in provider mappings still apply. In the global file,
+`null` is ignored.
 
 The file is read only when pi trusts the project: `ctx.isProjectTrusted()` covers
 saved decisions, `defaultProjectTrust`, and `--approve`. A cloned repository

@@ -59,6 +59,19 @@ test("project aliases add to the global ones instead of replacing them", () => {
   assert.deepEqual(merged.providerAliases, { vibe: "mistral", "my-claude": "claude" });
 });
 
+test("only project overrides accept null as an alias removal", () => {
+  const raw = { providerAliases: { " Vibe ": null, custom: "Claude", invalid: false } };
+  const override = validateSettingsOverride(raw);
+  assert.deepEqual(override.providerAliases, { vibe: null, custom: "claude" });
+  assert.deepEqual(validateSettings(raw).providerAliases, { custom: "claude" });
+
+  const base = globalConfig();
+  const merged = mergeSettings(base, override);
+  assert.deepEqual(merged.providerAliases, { custom: "claude" });
+  assert.deepEqual(base.providerAliases, { vibe: "mistral" });
+  assert.deepEqual(settingsToOverride(base, merged).providerAliases, { vibe: null, custom: "claude" });
+});
+
 test("an overridden zone cannot cross the inherited one", () => {
   // Global says 60/90; a project asking for expert 95 is clamped to the warning.
   const high = mergeSettings(globalConfig(), { contextZones: { expert: 95 } });
@@ -162,6 +175,36 @@ test("a save in a project writes the override, not a frozen copy", async () => {
   }
 });
 
+test("project alias removals survive a save and later global alias changes", async () => {
+  const dir = makeTempDir();
+  try {
+    const projectDir = projectSettingsDir(dir, ".pi");
+    const globalStorage = createMemorySettingsStorage();
+    await saveSettings(globalConfig(), globalStorage);
+    const projectStorage = createFileStorage({ dir: projectDir });
+    const providerAliases = { vibe: null, future: null };
+    await projectStorage.json("settings").save({ providerAliases });
+
+    const scoped = await loadScopedSettings({ globalStorage, projectDir });
+    assert.deepEqual(scoped.config.providerAliases, {});
+    await saveScopedSettings({ ...scoped.config, showFullPath: true }, scoped);
+    assert.deepEqual(await projectStorage.json("settings").load(), {
+      showFullPath: true,
+      providerAliases,
+    });
+
+    await saveSettings({
+      ...globalConfig(),
+      providerAliases: { vibe: "codex", future: "mistral", other: "claude" },
+    }, globalStorage);
+    const reread = await loadScopedSettings({ globalStorage, projectDir });
+    assert.deepEqual(reread.config.providerAliases, { other: "claude" });
+    assert.equal(reread.config.showFullPath, true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("an unreadable project file leaves the global config in charge", async () => {
   const dir = makeTempDir();
   try {
@@ -244,6 +287,7 @@ test("every merged config survives a save and a reload, across the setting space
     undefined,
     { "my-claude": "claude" },
     { vibe: "codex" },
+    { vibe: null, "my-claude": "claude" },
   ];
 
   let cases = 0;

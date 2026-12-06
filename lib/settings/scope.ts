@@ -46,6 +46,8 @@ export interface ScopedSettings {
   config: SettingsConfig;
   /** The global config before the project layer, which a project save diffs against. */
   globalConfig: SettingsConfig;
+  /** Retains explicit removals that may have no matching global alias yet. */
+  projectAliases?: SettingsOverride["providerAliases"];
   scope: SettingsScope;
   /** Where a save belongs: the project storage when it governs, else global. */
   storage: Storage;
@@ -115,6 +117,7 @@ export async function loadScopedSettings(options: {
   return {
     config: mergeSettings(globalConfig, override),
     globalConfig,
+    projectAliases: override.providerAliases,
     scope: "project",
     storage: projectStorage,
     fromProject: true,
@@ -138,5 +141,5 @@ export async function saveScopedSettings(
   }
   await scoped.storage
     .json<SettingsOverride>("settings")
-    .save(settingsToOverride(scoped.globalConfig, config));
+    .save(settingsToOverride(scoped.globalConfig, config, scoped.projectAliases));
 }

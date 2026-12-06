@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.0] - 2026-12-06
+
+### Added
+
+- Project settings can remove individual global provider aliases with `null`.
+  Removals survive footer settings saves and leave built-in mappings available.
+
 ## [0.7.3] - 2026-12-06
 
 ### Fixed
