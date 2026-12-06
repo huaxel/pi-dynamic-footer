@@ -16,8 +16,11 @@ export {
   setSegment,
   setZone,
   validateSettings,
+  validateSettingsOverride,
+  mergeSettings,
   migrateSettings,
   updateSetting,
+  type SettingsOverride,
 } from "./domain.js";
 
 export { toSettingsListItems } from "./tui.js";
@@ -30,3 +33,12 @@ export {
 } from "./storage.js";
 
 export { createSettingsManager, type SettingsManager } from "./manager.js";
+
+export {
+  loadScopedSettings,
+  saveScopedSettings,
+  projectSettingsDir,
+  hasProjectSettings,
+  type ScopedSettings,
+  type SettingsScope,
+} from "./scope.js";

@@ -24,6 +24,7 @@
 import { join } from "node:path";
 
 import type { AssistantMessage } from "@earendil-works/pi-ai";
+import { CONFIG_DIR_NAME } from "@earendil-works/pi-coding-agent";
 import type {
   ExtensionAPI,
   ExtensionCommandContext,
@@ -38,10 +39,13 @@ import {
 
 import {
   createDefaultSettings,
-  loadSettings,
-  saveSettings,
+  hasProjectSettings,
+  loadScopedSettings,
+  projectSettingsDir,
+  saveScopedSettings,
   updateSetting,
   toSettingsListItems,
+  type ScopedSettings,
   type SettingsConfig,
 } from "./lib/settings/index.js";
 
@@ -134,6 +138,14 @@ export default function (pi: ExtensionAPI) {
   // Quota snapshots are shared between sessions through a cache beside the
   // settings, so a second pane does not spawn CodexBar for numbers already read.
   setQuotaCacheDir(join(getDefaultObservabilityDir(), "cache"));
+
+  // Which file the session's settings came from, and where an edit belongs.
+  let settingsScope: ScopedSettings = {
+    config: createDefaultSettings(),
+    scope: "global",
+    storage,
+    fromProject: false,
+  };
 
   let quotaEpoch = 0;
   let requestFooterRender = () => {};
@@ -323,11 +335,19 @@ export default function (pi: ExtensionAPI) {
     state.fastModeSupported = supportsFastMode(ctx);
     state.fastModeEnabled = false;
     state.serviceTier = null;
+    // A project file is overrides on top of the global config, and only trusted
+    // projects are read: a cloned repository must not reshape the footer.
+    const projectDir = projectSettingsDir(ctx.cwd, CONFIG_DIR_NAME);
+    const trustedProject = ctx.isProjectTrusted() && hasProjectSettings(projectDir)
+      ? projectDir
+      : null;
     try {
-      state.settings = await loadSettings(storage, {
+      settingsScope = await loadScopedSettings({
+        globalStorage: storage,
+        projectDir: trustedProject,
         // Defaults are returned rather than thrown, so this is the only place a
         // reset can be reported instead of happening quietly.
-        onCorrupt: (backup) => {
+        onGlobalCorrupt: (backup) => {
           if (!ctx.hasUI) return;
           const where = backup
             ? `original kept as ${backup}`
@@ -335,8 +355,15 @@ export default function (pi: ExtensionAPI) {
           ctx.ui.notify(`Footer settings were unreadable; using defaults (${where})`, "warning");
         },
       });
+      state.settings = settingsScope.config;
     } catch {
-      state.settings = createDefaultSettings();
+      settingsScope = {
+        config: createDefaultSettings(),
+        scope: "global",
+        storage,
+        fromProject: false,
+      };
+      state.settings = settingsScope.config;
       if (ctx.hasUI) ctx.ui.notify("Observability settings unavailable; using defaults", "warning");
     }
     state.quotaUsage = null;
@@ -704,7 +731,7 @@ export default function (pi: ExtensionAPI) {
       // must not look like the command did nothing.
       state.settings = { ...state.settings, footerEnabled: state.footerEnabled };
       try {
-        await saveSettings(state.settings, storage);
+        await saveScopedSettings(state.settings, settingsScope);
       } catch {
         ctx.ui.notify("Could not save footer visibility setting", "warning");
       }
@@ -724,7 +751,7 @@ export default function (pi: ExtensionAPI) {
         showFullPath: state.settings.showFullPath !== true,
       };
       try {
-        await saveSettings(state.settings, storage);
+        await saveScopedSettings(state.settings, settingsScope);
       } catch {
         ctx.ui.notify("Could not save footer path setting", "warning");
       }
@@ -736,6 +763,11 @@ export default function (pi: ExtensionAPI) {
       if (ctx.mode !== "tui") {
         ctx.ui.notify("Settings UI requires interactive mode", "error");
         return;
+      }
+      // Say which file an edit lands in: a project file overrides the global one,
+      // so otherwise a change can look global when it is not.
+      if (settingsScope.fromProject) {
+        ctx.ui.notify("Editing this project's footer settings", "info");
       }
 
       await ctx.ui.custom<void>((tui, theme, _kb, done) => {
@@ -767,7 +799,7 @@ export default function (pi: ExtensionAPI) {
               }
 
               try {
-                await saveSettings(config, storage);
+                await saveScopedSettings(config, settingsScope);
               } catch {
                 ctx.ui.notify("Could not save observability settings", "warning");
               }

@@ -83,6 +83,30 @@ meterable is not rejected at load: the bar reports the fetcher's error instead o
 vanishing. `/footer settings` does not edit this map — it is a record, not a
 toggle.
 
+### Project settings
+
+A repository can carry its own footer config in `.pi/observability/settings.json`.
+It holds **overrides**, not a whole config: only the keys it sets are taken, so a
+project that wants TPS here and nowhere else says exactly that:
+
+```json
+{ "segments": { "tps": true }, "preset": "standard" }
+```
+
+Segments merge key by key, provider aliases add to the global ones, and context
+zones inherit unless overridden — a project `expert` above the inherited
+`warning` is clamped down to it. A `preset` applies first, so an explicit
+`segments` entry beside it wins. `/footer settings` edits the file that governs
+the session and says so when that is the project file, so a change never looks
+global when it is not.
+
+The file is read only when pi trusts the project: `ctx.isProjectTrusted()` covers
+saved decisions, `defaultProjectTrust`, and `--approve`. A cloned repository
+therefore cannot reshape your footer on its own, and trust is only resolved at
+all when the project carries pi's own protected resources. An unreadable project
+file is ignored — the global config stays in charge rather than the footer
+losing its settings to a half-written file.
+
 ### Tracking more than the active provider
 
 The usage bar reports the provider of the selected model: that is the meter the

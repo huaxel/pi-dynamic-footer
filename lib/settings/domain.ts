@@ -77,6 +77,94 @@ export function migrateSettings(raw: unknown): SettingsConfig {
   return validated;
 }
 
+/**
+ * What a project file may say.
+ *
+ * Deliberately not `Partial<SettingsConfig>`: the nested maps are partial too,
+ * so a project that only cares about `tps` says exactly that and inherits every
+ * other segment from the global file. Absent keys must stay absent, which is why
+ * this cannot reuse `validateSettings` — that one fills defaults.
+ */
+export interface SettingsOverride {
+  preset?: PresetName;
+  segments?: Partial<Record<SegmentKey, boolean>>;
+  contextZones?: Partial<{ expert: number; warning: number }>;
+  showFullPath?: boolean;
+  footerEnabled?: boolean;
+  providerAliases?: Record<string, string>;
+}
+
+/** The keys a project file actually sets, validated; unknown keys are dropped. */
+export function validateSettingsOverride(raw: unknown): SettingsOverride {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const r = raw as Record<string, unknown>;
+  const override: SettingsOverride = {};
+
+  if (isPresetName(r.preset)) override.preset = r.preset;
+  if (hasOwn(r, "segments") && r.segments && typeof r.segments === "object") {
+    const segments: Partial<Record<SegmentKey, boolean>> = {};
+    for (const [key, value] of Object.entries(r.segments as Record<string, unknown>)) {
+      if (!isSegmentKey(key) || typeof value !== "boolean") continue;
+      segments[key] = value;
+    }
+    override.segments = segments;
+  }
+  if (hasOwn(r, "contextZones") && r.contextZones && typeof r.contextZones === "object") {
+    const zones: Partial<{ expert: number; warning: number }> = {};
+    const z = r.contextZones as Record<string, unknown>;
+    for (const key of ["expert", "warning"] as const) {
+      if (typeof z[key] === "number" && Number.isFinite(z[key])) {
+        zones[key] = clamp(0, z[key] as number, 100);
+      }
+    }
+    override.contextZones = zones;
+  }
+  if (typeof r.showFullPath === "boolean") override.showFullPath = r.showFullPath;
+  if (typeof r.footerEnabled === "boolean") override.footerEnabled = r.footerEnabled;
+  if (hasOwn(r, "providerAliases")) override.providerAliases = validateProviderAliases(r.providerAliases);
+
+  return override;
+}
+
+/**
+ * Lay a project file over the global config.
+ *
+ * A preset is applied first so that an explicit `segments` entry beside it wins:
+ * `{"preset": "minimal", "segments": {"tps": true}}` means what it looks like.
+ */
+export function mergeSettings(base: SettingsConfig, override: SettingsOverride): SettingsConfig {
+  let next = structuredClone(base);
+  if (override.preset) next = applyPreset(next, override.preset);
+  if (override.segments) {
+    for (const [key, value] of Object.entries(override.segments)) {
+      if (typeof value === "boolean") next.segments[key as SegmentKey] = value;
+    }
+  }
+  if (override.contextZones) {
+    next.contextZones = { ...next.contextZones, ...override.contextZones };
+    // The expert threshold cannot sit above the warning one; clamp the half that
+    // was overridden rather than moving the inherited value out of the way.
+    if (next.contextZones.expert > next.contextZones.warning) {
+      if (override.contextZones.expert !== undefined) next.contextZones.expert = next.contextZones.warning;
+      else next.contextZones.warning = next.contextZones.expert;
+    }
+  }
+  if (typeof override.showFullPath === "boolean") next.showFullPath = override.showFullPath;
+  if (typeof override.footerEnabled === "boolean") next.footerEnabled = override.footerEnabled;
+  if (override.providerAliases) {
+    next.providerAliases = { ...next.providerAliases, ...override.providerAliases };
+  }
+  return next;
+}
+
+function hasOwn(value: Record<string, unknown>, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(value, key);
+}
+
+function isSegmentKey(key: string): key is SegmentKey {
+  return key in DEFAULT_SETTINGS.segments;
+}
+
 export function updateSetting(
   config: SettingsConfig,
   id: string,
