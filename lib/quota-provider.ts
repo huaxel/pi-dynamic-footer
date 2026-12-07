@@ -244,6 +244,18 @@ export function resolveUsageSource(raw: string | undefined = process.env.PI_OBS_
   return value === "builtin" || value === "codexbar" ? value : "auto";
 }
 
+/** Where Codex usage is read from: the HTTP endpoint, or the local CLI's app-server. */
+export type CodexSource = "http" | "app-server";
+
+/**
+ * `PI_OBS_CODEX_SOURCE=app-server` opts into the local `codex` CLI, which
+ * reports the credit balance and banked rate-limit resets that the HTTP
+ * endpoint cannot express. Opt-in because it spawns a process.
+ */
+export function resolveCodexSource(raw: string | undefined = process.env.PI_OBS_CODEX_SOURCE): CodexSource {
+  return raw?.trim().toLowerCase() === "app-server" ? "app-server" : "http";
+}
+
 /**
  * Providers CodexBar has enabled, as footer keys.
  *
@@ -429,8 +441,11 @@ async function fetchBuiltinQuota(key: string, options: FooterQuotaFetchOptions):
   // Only cache requests whose effective credential is supplied by the caller.
   // Providers that resolve credentials internally may switch accounts while pi
   // is running, so a provider-only cache key could show another account's data.
+  // The two Codex sources answer from different places (an HTTP endpoint and a
+  // local process), so they must not share a cache entry.
+  const codexSource = key === "codex" ? options.codexSource ?? resolveCodexSource() : undefined;
   const cacheKey = options.apiKey
-    ? `${key}:${createHash("sha256").update(options.apiKey).digest("hex").slice(0, 16)}`
+    ? `${key}${codexSource ? `:${codexSource}` : ""}:${createHash("sha256").update(options.apiKey).digest("hex").slice(0, 16)}`
     : null;
   const cached = cacheKey && !options.force ? cache.get(cacheKey) : undefined;
   if (cached && Date.now() - cached.fetchedAt < CACHE_TTL) return cached;
@@ -441,6 +456,8 @@ async function fetchBuiltinQuota(key: string, options: FooterQuotaFetchOptions):
   try {
     if (key === "opencode-go") {
       result = await fetchOpencodeGoUsage(options);
+    } else if (codexSource) {
+      result = await fetchProviderUsage(key, { ...options, codexSource });
     } else {
       result = await fetchProviderUsage(key, options);
     }

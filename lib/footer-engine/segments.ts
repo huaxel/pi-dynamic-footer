@@ -155,7 +155,11 @@ function renderUsageBars(
     renderUsageWindow(window, theme),
   );
   if (bars.length === 0) return snapshot.error ? `${dim(tag)} ${dim(snapshot.error)}` : "";
-  return dim(tag + " ") + bars.join(" " + theme.fg("dim", "\u25b8") + " ");
+  // Banked resets are a separate fact from the windows: they say how many full
+  // resets are sitting unused, and they expire.
+  const banked = snapshot.resetCredits?.available ?? 0;
+  const bankedMark = banked > 0 ? theme.fg("accent", ` \u27f2${banked}`) : "";
+  return dim(tag + " ") + bars.join(" " + theme.fg("dim", "\u25b8") + " ") + bankedMark;
 }
 
 export const builtinRenderers: Record<string, SegmentRenderer> = {

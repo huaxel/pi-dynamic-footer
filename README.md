@@ -67,6 +67,11 @@ Set `PI_OBS_PROVIDER_HEADERS=1` to append the rate-limit header names each
 provider response carried to `observability/provider-headers.log` (names only,
 never values) when checking whether a provider publishes quota this way.
 
+On Codex, `PI_OBS_CODEX_SOURCE=app-server` reads usage through the local `codex`
+CLI instead of the HTTP endpoint. That answer also carries the credit balance and
+the banked rate-limit resets, which the bars show as `⟲2` — two full resets sitting
+unused. It is opt-in because it spawns a process.
+
 Context thresholds default to 70% (expert) and 85% (warning). The expert threshold cannot exceed the warning threshold.
 
 Set `PI_OBS_SHOW_FULL_PATH=1` to show the full home-relative working-directory path.

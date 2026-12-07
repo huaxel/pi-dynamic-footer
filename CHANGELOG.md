@@ -17,6 +17,10 @@
 - `PI_OBS_PROVIDER_HEADERS=1` appends the rate-limit header names each provider
   response carried to `observability/provider-headers.log` — names only, no
   values. It answers whether a provider publishes quota on the transport at all.
+- `PI_OBS_CODEX_SOURCE=app-server` reads Codex usage through the local `codex`
+  CLI, which also reports the credit balance and banked rate-limit resets; the
+  bars show the banked count as `⟲2`. Opt-in, because it spawns a process, and
+  the CLI source gets its own cache entry so the two never mix.
 
 ## [0.8.0] - 2026-12-06
 
