@@ -21,6 +21,7 @@
 
  */
 
+import { appendFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 
 import type { AssistantMessage } from "@earendil-works/pi-ai";
@@ -66,6 +67,7 @@ import {
 } from "./lib/quota-provider.ts";
 import { registerOpencodeGoRefresh } from "./lib/opencode-go-integration.ts";
 import { setQuotaCacheDir } from "./lib/quota-cache.ts";
+import { recordProviderResponseHeaders } from "./lib/provider-headers.ts";
 import {
   formatRanking,
   formatRemaining,
@@ -78,6 +80,30 @@ import {
 } from "./lib/model-switch.ts";
 
 /* ───── Types ───── */
+
+/**
+ * Evidence, not a feature: `PI_OBS_PROVIDER_HEADERS=1` appends the rate-limit
+ * header names each provider response carried, so it can be confirmed on a real
+ * login whether a provider publishes quota on the transport at all.
+ *
+ * Only names are written — no values, no credentials — and failures are
+ * swallowed: a diagnostic must never break a session.
+ */
+function logProviderHeaders(status: number, headers: Record<string, string> | undefined): void {
+  try {
+    const names = Object.keys(headers ?? {})
+      .filter((name) => /ratelimit|rate-limit|retry-after|quota/i.test(name))
+      .sort();
+    const dir = getDefaultObservabilityDir();
+    mkdirSync(dir, { recursive: true });
+    appendFileSync(
+      join(dir, "provider-headers.log"),
+      `${new Date().toISOString()}\t${status}\t${names.join(",") || "(none)"}\n`,
+    );
+  } catch {
+    // Diagnostics are best-effort.
+  }
+}
 
 interface TurnRecord {
   inputTokens: number;
@@ -431,6 +457,16 @@ export default function (pi: ExtensionAPI) {
     state.serviceTier = getServiceTierFromPayload(event.payload);
     state.fastModeEnabled = isFastServiceTier(state.serviceTier);
     state.fastModeSupported = supportsFastMode(ctx) || state.fastModeEnabled;
+  });
+
+  pi.on("after_provider_response", async (event) => {
+    // Providers that publish subscription quota on their own responses answer
+    // "how much is left" with no polling endpoint involved. Anthropic is the
+    // one that does this today, on claude.ai logins only.
+    recordProviderResponseHeaders(event.status, event.headers);
+    if (process.env.PI_OBS_PROVIDER_HEADERS === "1") {
+      logProviderHeaders(event.status, event.headers);
+    }
   });
 
   pi.on("message_update", async (event, _ctx) => {

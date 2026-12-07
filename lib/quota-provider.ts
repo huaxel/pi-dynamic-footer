@@ -35,6 +35,7 @@ import {
 import { readOpencodeGoQuotaState } from "./opencode-go-integration.ts";
 import { fetchCodexbarUsage, isCodexbarEnabled, readCodexbarEnabledProviders } from "./codexbar-quota.ts";
 import { readCachedQuota, writeCachedQuota } from "./quota-cache.ts";
+import { mergeProviderHeaderWindows } from "./provider-headers.ts";
 
 export type { QuotaWindow, QuotaSnapshot, QuotaFetchOptions };
 
@@ -360,7 +361,17 @@ export function resolveExtraUsageProviders(
   return resolved;
 }
 
+/**
+ * A quota snapshot for one pi provider, with any newer windows the provider
+ * published on its own response headers laid over the polled reading.
+ */
 export async function fetchQuota(piProvider: string, options: FooterQuotaFetchOptions = {}): Promise<QuotaSnapshot | null> {
+  const snapshot = await fetchQuotaForProvider(piProvider, options);
+  const key = detectProvider(piProvider) ?? piProvider.trim().toLowerCase();
+  return mergeProviderHeaderWindows(key, snapshot);
+}
+
+async function fetchQuotaForProvider(piProvider: string, options: FooterQuotaFetchOptions = {}): Promise<QuotaSnapshot | null> {
   const source = options.source ?? resolveUsageSource();
   const key = detectProvider(piProvider);
   const requested = piProvider.trim().toLowerCase();

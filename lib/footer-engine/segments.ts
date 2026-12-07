@@ -1,4 +1,5 @@
 import { basename } from "node:path";
+import { paceOf, type QuotaWindow } from "@juanbenjumea/pi-provider-usage-fetcher";
 import type { ThemeColor } from "@earendil-works/pi-coding-agent";
 import type { SegmentRenderer, FooterInput } from "./types.js";
 import {
@@ -88,17 +89,33 @@ function renderUsageBar(
   );
 }
 
-function renderUsageWindow(
-  label: string,
-  usedPercent: number,
-  resetsIn: string | undefined,
-  theme: FooterInput["theme"],
-): string {
+/** Compact time-to-run-out: `45m`, `3h`, `28h`, `2d4h`. */
+function fmtEta(ms: number): string {
+  const minutes = Math.max(1, Math.round(ms / 60_000));
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.round(minutes / 60);
+  // Hours stay legible up to two days; "1d4h" reads worse than "28h" for a
+  // window that resets tomorrow.
+  if (hours < 48) return `${hours}h`;
+  const days = Math.floor(hours / 24);
+  const rest = hours % 24;
+  return rest > 0 ? `${days}d${rest}h` : `${days}d`;
+}
+
+function renderUsageWindow(window: QuotaWindow, theme: FooterInput["theme"]): string {
   const dim = (s: string) => theme.fg("dim", s);
+  const { label, usedPercent, resetsIn } = window;
   const bar = renderUsageBar(usedPercent, 3, theme);
   const pct = usedPercent > 0 ? dim(`${Math.round(usedPercent)}%`) : "";
   const reset = usedPercent > 30 && resetsIn ? dim(` ↻ ${resetsIn}`) : "";
-  return `${dim(label)}${bar}${pct}${reset}`;
+  // Burning faster than the window refills: say when it runs out, not just how
+  // much is gone. Only windows that report a length and a reset can be paced.
+  const pace = paceOf(window);
+  const eta =
+    pace?.kind === "fast" && pace.runsOutInMs !== undefined
+      ? theme.fg("warning", ` ▼${fmtEta(pace.runsOutInMs)}`)
+      : "";
+  return `${dim(label)}${bar}${pct}${reset}${eta}`;
 }
 
 /**
@@ -135,7 +152,7 @@ function renderUsageBars(
   const dim = (s: string) => theme.fg("dim", s);
   const tag = providerTag(snapshot.provider);
   const bars = presentUsageWindows(snapshot.windows).map((window) =>
-    renderUsageWindow(window.label, window.usedPercent, window.resetsIn, theme),
+    renderUsageWindow(window, theme),
   );
   if (bars.length === 0) return snapshot.error ? `${dim(tag)} ${dim(snapshot.error)}` : "";
   return dim(tag + " ") + bars.join(" " + theme.fg("dim", "\u25b8") + " ");

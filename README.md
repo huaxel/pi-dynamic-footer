@@ -57,6 +57,16 @@ Presets:
 - **verbose** — all segments, including TPS and turn count
 - **performance** — model, context, TPS, and cost
 
+Quota bars prefer what the provider published on its latest response when that is
+newer than the polled reading: Anthropic sends subscription windows on
+`claude.ai` logins as `anthropic-ratelimit-unified-*` headers, which pi hands to
+extensions through `after_provider_response`. A window spending faster than it
+refills also shows when it runs out (`Week━━─75% ↻ 84h ▼28h`).
+
+Set `PI_OBS_PROVIDER_HEADERS=1` to append the rate-limit header names each
+provider response carried to `observability/provider-headers.log` (names only,
+never values) when checking whether a provider publishes quota this way.
+
 Context thresholds default to 70% (expert) and 85% (warning). The expert threshold cannot exceed the warning threshold.
 
 Set `PI_OBS_SHOW_FULL_PATH=1` to show the full home-relative working-directory path.

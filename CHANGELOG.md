@@ -1,5 +1,23 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- Quota bars can come from provider response headers. Pi fires
+  `after_provider_response` for every provider response, and Anthropic publishes
+  subscription windows (`anthropic-ratelimit-unified-*`) there on claude.ai
+  logins, so those windows now replace the polled reading when they are newer —
+  no extra request, and no polling endpoint to be throttled by. API-key accounts
+  publish no unified headers, so they keep using the polled source instead of
+  showing a fabricated 0%.
+- A window burning faster than it refills shows when it runs out
+  (`Week━━─75% ↻ 84h ▼28h`). It needs the window's length and reset time, which
+  the shared fetcher now reports.
+- `PI_OBS_PROVIDER_HEADERS=1` appends the rate-limit header names each provider
+  response carried to `observability/provider-headers.log` — names only, no
+  values. It answers whether a provider publishes quota on the transport at all.
+
 ## [0.8.0] - 2026-12-06
 
 ### Added
