@@ -43,7 +43,7 @@
     "@earendil-works/pi-tui": "*"
   },
   "dependencies": {
-    "@juanbenjumea/pi-provider-usage-fetcher": "^0.3.6"
+    "@juanbenjumea/pi-provider-usage-fetcher": "^0.4.0"
   },
   "devDependencies": {
     "@earendil-works/pi-ai": "^1.8.0",
