@@ -27,7 +27,7 @@ import {
   normalizePercent,
   safeError,
   loadAuthJson,
-  type QuotaSnapshot,
+  type QuotaSnapshot as SharedQuotaSnapshot,
   type QuotaWindow,
   type QuotaFetchOptions,
   type OpenCodeGoWindow,
@@ -37,7 +37,12 @@ import { fetchCodexbarUsage, isCodexbarEnabled, readCodexbarEnabledProviders } f
 import { readCachedQuota, writeCachedQuota } from "./quota-cache.ts";
 import { mergeProviderHeaderWindows } from "./provider-headers.ts";
 
-export type { QuotaWindow, QuotaSnapshot, QuotaFetchOptions };
+export type { QuotaWindow, QuotaFetchOptions };
+
+export interface QuotaSnapshot extends SharedQuotaSnapshot {
+  source?: "builtin" | "codexbar" | "codex app-server";
+  includesHeaderWindows?: boolean;
+}
 
 /**
  * Where quota numbers come from.
@@ -380,7 +385,8 @@ export function resolveExtraUsageProviders(
 export async function fetchQuota(piProvider: string, options: FooterQuotaFetchOptions = {}): Promise<QuotaSnapshot | null> {
   const snapshot = await fetchQuotaForProvider(piProvider, options);
   const key = detectProvider(piProvider) ?? piProvider.trim().toLowerCase();
-  return mergeProviderHeaderWindows(key, snapshot);
+  const merged = mergeProviderHeaderWindows(key, snapshot);
+  return merged && merged !== snapshot ? { ...merged, includesHeaderWindows: true } : snapshot;
 }
 
 async function fetchQuotaForProvider(piProvider: string, options: FooterQuotaFetchOptions = {}): Promise<QuotaSnapshot | null> {
@@ -419,7 +425,7 @@ async function fetchQuotaForProvider(piProvider: string, options: FooterQuotaFet
  *
  * A snapshot another session already paid for is served from disk unless the
  * caller forces a refresh; a real reading is written back for the next session.
- * Errors are not cached, so a failed provider retries on the next tick.
+ * Errors are not written to disk; the refresh loop owns retry cooldowns.
  */
 async function fetchCodexbarCached(
   provider: string,
@@ -427,13 +433,13 @@ async function fetchCodexbarCached(
 ): Promise<QuotaSnapshot | null> {
   if (!force) {
     const cached = await readCachedQuota(provider);
-    if (cached) return cached;
+    if (cached) return { ...cached, source: "codexbar" };
   }
   const snapshot = await fetchCodexbarUsage(provider, { force });
   if (snapshot && !snapshot.error && snapshot.windows.length > 0) {
     await writeCachedQuota(provider, snapshot);
   }
-  return snapshot;
+  return snapshot && { ...snapshot, source: "codexbar" };
 }
 
 /** One provider through the shared fetcher, with its credential-keyed cache. */
@@ -448,7 +454,8 @@ async function fetchBuiltinQuota(key: string, options: FooterQuotaFetchOptions):
     ? `${key}${codexSource ? `:${codexSource}` : ""}:${createHash("sha256").update(options.apiKey).digest("hex").slice(0, 16)}`
     : null;
   const cached = cacheKey && !options.force ? cache.get(cacheKey) : undefined;
-  if (cached && Date.now() - cached.fetchedAt < CACHE_TTL) return cached;
+  const source = codexSource === "app-server" ? "codex app-server" : "builtin";
+  if (cached && Date.now() - cached.fetchedAt < CACHE_TTL) return { ...cached, source };
 
   evictStaleCache();
 
@@ -472,13 +479,12 @@ async function fetchBuiltinQuota(key: string, options: FooterQuotaFetchOptions):
 
   if (!result) return null;
 
-  // A failure is not a reading: caching it would pin a timeout or a throttled
-  // endpoint for a full TTL, so the next refresh retries instead.
+  // A failure is not a reading; cooldowns are separate from the quota cache.
   if (cacheKey && !result.error) {
     cache.set(cacheKey, result);
     evictStaleCache();
   }
-  return result;
+  return { ...result, source };
 }
 
 /** Number of cached quota snapshots — test-support read for cache eviction. */

@@ -456,6 +456,25 @@ test("codexbar mode prefers its numbers for a provider it can serve", async () =
       const snapshot = await fetchQuota("antigravity", { source: "codexbar" });
       assert.equal(snapshot!.provider, "antigravity");
       assert.equal(snapshot!.windows[0]!.usedPercent, 42);
+      assert.equal(snapshot?.source, "codexbar");
+    });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("CodexBar's fallback is deliberately allowed to use the built-in fetcher", async () => {
+  const dir = makeTempDir();
+  try {
+    await withBinary(join(dir, "missing-codexbar"), async () => {
+      const snapshot = await fetchQuota("claude", {
+        source: "codexbar",
+        apiKey: "fixture-token",
+        force: true,
+        fetchImpl: async () => Response.json({ five_hour: { utilization: 13 } }),
+      });
+      assert.equal(snapshot?.source, "builtin");
+      assert.equal(snapshot?.windows[0]?.usedPercent, 13);
     });
   } finally {
     rmSync(dir, { recursive: true, force: true });

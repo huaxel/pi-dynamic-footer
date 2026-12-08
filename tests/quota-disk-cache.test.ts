@@ -15,9 +15,9 @@ import { fetchQuota } from "../lib/quota-provider.ts";
 
 /* ───── Fixtures ───── */
 
-const CLAUDE_PAYLOAD = JSON.stringify([
+const CLI_ONLY_PAYLOAD = JSON.stringify([
   {
-    provider: "claude",
+    provider: "antigravity",
     rateWindowLabels: { primary: "Session", secondary: "Weekly" },
     usage: {
       primary: { usedPercent: 9, windowMinutes: 300, resetsAt: null, resetDescription: "in an hour" },
@@ -45,7 +45,7 @@ function writeFakeBinary(dir: string): { bin: string; runsFile: string } {
   const runsFile = join(dir, "runs");
   writeFileSync(
     bin,
-    `#!/bin/sh\necho run >> '${runsFile}'\ncat <<'PAYLOAD'\n${CLAUDE_PAYLOAD}\nPAYLOAD\n`,
+    `#!/bin/sh\necho run >> '${runsFile}'\ncat <<'PAYLOAD'\n${CLI_ONLY_PAYLOAD}\nPAYLOAD\n`,
   );
   chmodSync(bin, 0o755);
   return { bin, runsFile };
@@ -155,22 +155,23 @@ test("fetchQuota serves a second call from disk once the CLI is gone", async () 
   const binaryDir = makeTempDir();
   const cacheDir = join(dir, "cache");
   const runs = join(binaryDir, "runs");
+  const previousBin = process.env.PI_OBS_CODEXBAR_BIN;
   try {
     const { bin } = writeFakeBinary(binaryDir);
-    const previousBin = process.env.PI_OBS_CODEXBAR_BIN;
     process.env.PI_OBS_CODEXBAR_BIN = bin;
     resetCodexbarState();
 
     await withCacheDir(cacheDir, async () => {
       // First session: a real reading, written back for the next one.
-      const first = await fetchQuota("claude", { source: "codexbar", force: true });
+      const first = await fetchQuota("antigravity", { source: "codexbar", force: true });
       assert.equal(first?.windows.length, 2);
       assert.equal(readdirSync(cacheDir).length, 1);
 
-      // The CLI disappears; only the disk entry can answer now.
+      // Antigravity has no built-in fetcher, so local credentials cannot
+      // satisfy the deliberate CodexBar miss.
       rmSync(bin);
       resetCodexbarState();
-      const second = await fetchQuota("claude", { source: "codexbar" });
+      const second = await fetchQuota("antigravity", { source: "codexbar" });
       assert.equal(second?.windows[0]?.label, "Session");
       assert.deepEqual(second?.windows, first?.windows);
       // The entry carries the time it was written, not the time it was read.
@@ -178,13 +179,14 @@ test("fetchQuota serves a second call from disk once the CLI is gone", async () 
 
       // Without the cache the same call reports the failure instead.
       setQuotaCacheDir(null);
-      const uncached = await fetchQuota("claude", { source: "codexbar" });
+      const uncached = await fetchQuota("antigravity", { source: "codexbar" });
       assert.ok(uncached === null || uncached.error, "expected no reading without the cache");
     });
 
     assert.equal(existsSync(runs), true);
   } finally {
-    if (process.env.PI_OBS_CODEXBAR_BIN === undefined) delete process.env.PI_OBS_CODEXBAR_BIN;
+    if (previousBin === undefined) delete process.env.PI_OBS_CODEXBAR_BIN;
+    else process.env.PI_OBS_CODEXBAR_BIN = previousBin;
     resetCodexbarState();
     setQuotaCacheDir(null);
     rmSync(dir, { recursive: true, force: true });

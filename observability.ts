@@ -13,6 +13,7 @@
  * agent run, so the standalone TPS extension is no longer needed.
  *
  * Commands:
+ *   /usage                  - Show subscription quota details
  *   /footer                 - Interactive footer action menu
  *   /footer menu            - Interactive footer action menu
  *   /footer toggle          - Toggle the observability footer on/off
@@ -21,6 +22,7 @@
 
  */
 
+import { createHash } from "node:crypto";
 import { appendFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 
@@ -58,6 +60,9 @@ import { createFileStorage, getDefaultObservabilityDir, type Storage } from "./l
 import {
   autoUsageProviders,
   fetchQuota,
+  resolveCodexSource,
+  resolveUsageSource,
+  type FooterQuotaFetchOptions,
   resolveExtraUsageProviders,
   setProviderAliasSource,
   visibleExtraUsage,
@@ -66,6 +71,8 @@ import {
   type QuotaSnapshot,
 } from "./lib/quota-provider.ts";
 import { registerOpencodeGoRefresh } from "./lib/opencode-go-integration.ts";
+import { createQuotaPoller, QUOTA_POLL_INTERVAL_MS } from "./lib/quota-poll.ts";
+import { formatQuotaReport } from "./lib/quota-report.ts";
 import { setQuotaCacheDir } from "./lib/quota-cache.ts";
 import { recordProviderResponseHeaders } from "./lib/provider-headers.ts";
 import {
@@ -199,6 +206,15 @@ export default function (pi: ExtensionAPI) {
     fromProject: false,
   };
 
+  const pollQuota = createQuotaPoller();
+  function readQuota(provider: string, options: FooterQuotaFetchOptions) {
+    const source = resolveUsageSource();
+    const codexSource = resolveCodexSource();
+    const credential = options.apiKey && createHash("sha256").update(options.apiKey).digest("hex");
+    const key = JSON.stringify([provider, source, codexSource, !!options.explicit, credential]);
+    return pollQuota(key, () => fetchQuota(provider, { ...options, source, codexSource }));
+  }
+
   let quotaEpoch = 0;
   let requestFooterRender = () => {};
 
@@ -325,7 +341,7 @@ export default function (pi: ExtensionAPI) {
         state.extraQuotaUsage = [];
       } else {
         const settled = await Promise.allSettled(
-          extras.map((key) => fetchQuota(key, { force, explicit: extrasRequestedExplicitly() })),
+          extras.map((key) => readQuota(key, { force, explicit: extrasRequestedExplicitly() })),
         );
         if (epoch === quotaEpoch) applyExtraResults(extras, settled);
       }
@@ -348,10 +364,10 @@ export default function (pi: ExtensionAPI) {
     // An explicit list is a request, so CodexBar is asked even for providers it
     // is not watching; auto-detected ones only use it when it already is.
     const extraOptions = { force, explicit: extrasRequestedExplicitly() };
-    const extraResults = Promise.allSettled(extras.map((key) => fetchQuota(key, extraOptions)));
+    const extraResults = Promise.allSettled(extras.map((key) => readQuota(key, extraOptions)));
 
     try {
-      const snapshot = await fetchQuota(provider, { apiKey, force });
+      const snapshot = await readQuota(provider, { apiKey, force });
       if (epoch === quotaEpoch) state.quotaUsage = snapshot;
     } catch (error) {
       // Keep the failure visible: a blank segment cannot be told apart from a
@@ -449,7 +465,9 @@ export default function (pi: ExtensionAPI) {
     state.fastModeEnabled = false;
     state.serviceTier = null;
 
-    // Refresh quota for the newly selected provider
+    // The old active reading must not be attributed to the newly selected model.
+    state.quotaUsage = null;
+    requestFooterRender();
     void refreshQuota(ctx);
   });
 
@@ -662,7 +680,7 @@ export default function (pi: ExtensionAPI) {
       // previous request left behind.
       const quotaTimer = setInterval(() => {
         void refreshQuota(ctx, { force: true }).finally(() => tui.requestRender());
-      }, 5 * 60 * 1000);
+      }, QUOTA_POLL_INTERVAL_MS);
 
       return {
         dispose() {
@@ -984,6 +1002,15 @@ export default function (pi: ExtensionAPI) {
         };
       });
   }
+
+  pi.registerCommand("usage", {
+    description: "Show subscription quotas for the active provider and configured extras",
+    handler: async (_args, ctx) => {
+      if (!ctx.hasUI) return;
+      await refreshQuota(ctx);
+      ctx.ui.notify(formatQuotaReport(state.quotaUsage, state.extraQuotaUsage), "info");
+    },
+  });
 
   pi.registerCommand("footer", {
     description: "Footer actions: menu, toggle, path, settings",
