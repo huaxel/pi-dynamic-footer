@@ -1,26 +1,27 @@
 # Changelog
 
-## [Unreleased]
+## [0.9.0]
 
 ### Added
 
-- Quota bars can come from provider response headers. Pi fires
-  `after_provider_response` for every provider response, and Anthropic publishes
-  subscription windows (`anthropic-ratelimit-unified-*`) there on claude.ai
-  logins, so those windows now replace the polled reading when they are newer —
-  no extra request, and no polling endpoint to be throttled by. API-key accounts
-  publish no unified headers, so they keep using the polled source instead of
-  showing a fabricated 0%.
-- A window burning faster than it refills shows when it runs out
-  (`Week━━─75% ↻ 84h ▼28h`). It needs the window's length and reset time, which
-  the shared fetcher now reports.
-- `PI_OBS_PROVIDER_HEADERS=1` appends the rate-limit header names each provider
-  response carried to `observability/provider-headers.log` — names only, no
-  values. It answers whether a provider publishes quota on the transport at all.
+- `/usage` shows every quota window for the active provider and configured
+  extras, with reset times, pace, data source, and plan or credit details.
+- Quota bars use Anthropic's rate-limit response headers on claude.ai logins
+  when they are newer than the polled reading. API-key accounts keep using the
+  polled reading.
+- Bars show when a window will run out if it is being used faster than it
+  resets (`Week━━─75% ↻ 84h ▼28h`).
+- `PI_OBS_PROVIDER_HEADERS=1` logs the rate-limit header names (not values) of
+  each provider response to `observability/provider-headers.log`.
 - `PI_OBS_CODEX_SOURCE=app-server` reads Codex usage through the local `codex`
-  CLI, which also reports the credit balance and banked rate-limit resets; the
-  bars show the banked count as `⟲2`. Opt-in, because it spawns a process, and
-  the CLI source gets its own cache entry so the two never mix.
+  CLI, adding credit balance and banked resets (`⟲2`).
+
+### Fixed
+
+- After a rate limit, timeout, or server error, quota refresh for that provider
+  waits 10, 20, then 30 minutes instead of retrying every five minutes.
+  Overlapping refreshes share one request.
+- The disk-cache test no longer depends on whether the host has Claude credentials.
 
 ## [0.8.0] - 2026-12-06
 

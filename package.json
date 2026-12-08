@@ -1,7 +1,7 @@
 {
   "name": "@juanbenjumea/pi-dynamic-footer",
-  "version": "0.8.0",
-  "description": "Dynamic configurable footer for pi with live observability: context gauge, TPS, token/cost tracking, subscription usage bars, git status, and a full settings UI.",
+  "version": "0.9.0",
+  "description": "Configurable pi footer: context usage, model, TPS, tokens, cost, git status, and subscription quota bars.",
   "type": "module",
   "license": "MIT",
   "scripts": {
