@@ -30,7 +30,7 @@ export function createFileBackend(options: FileBackendOptions): RawBackend {
     ensured = true;
   }
 
-  async function recoverStaleLock(lockPath: string, ownerPath: string): Promise<void> {
+  async function recoverStaleLock(lockPath: string): Promise<void> {
     const recoveryPath = `${lockPath}.recover`;
     try {
       await mkdir(recoveryPath);
@@ -89,7 +89,7 @@ export function createFileBackend(options: FileBackendOptions): RawBackend {
           if (age > LOCK_TIMEOUT_MS) {
             // Serialize recovery: two waiters must not both remove the lock, or
             // the second removal can delete the fresh lock created by the first.
-            await recoverStaleLock(lockPath, heartbeatPath);
+            await recoverStaleLock(lockPath);
           }
         } catch {
           // The lock may have been released between stat and cleanup.

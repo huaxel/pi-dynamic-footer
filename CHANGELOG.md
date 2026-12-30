@@ -1,5 +1,18 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- Quota bars clear a previous fetch error when newer response-header windows arrive, and registry API keys are forwarded to configured extra providers.
+- `PI_CODING_AGENT_DIR` tilde paths resolve consistently for settings and quota credentials.
+- File storage removes temp files after failed writes and serializes stale lock recovery.
+- The footer keeps running token and cost totals instead of rescanning every completed turn each frame; disabling the custom footer now explains that pi's default footer is restored.
+
+### Changed
+
+- Requires `@juanbenjumea/pi-provider-usage-fetcher` 0.9.0 for the built-in providers documented in the README.
+
 ## [0.10.0] - 2026-12-25
 
 ### Added
