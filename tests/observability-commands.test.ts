@@ -70,6 +70,42 @@ test("/footer toggle persists visibility and restores the default footer when di
   }
 });
 
+test("/footer path persists the display mode and reports an env pin", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "footer-path-"));
+  try {
+    await withEnv({ PI_CODING_AGENT_DIR: dir }, async () => {
+      const notices: string[] = [];
+      const footer = registerHost().get("footer")!;
+      const ctx = {
+        mode: "tui",
+        ui: { notify: (message: string) => notices.push(message) },
+      };
+      await footer.handler("path", ctx as never);
+      assert.match(notices.at(-1) ?? "", /Footer path: full path/);
+      let saved = JSON.parse(readFileSync(join(dir, "observability", "settings.json"), "utf8"));
+      assert.equal(saved.showFullPath, true);
+
+      await footer.handler("path", ctx as never);
+      assert.match(notices.at(-1) ?? "", /Footer path: folder name/);
+      saved = JSON.parse(readFileSync(join(dir, "observability", "settings.json"), "utf8"));
+      assert.equal(saved.showFullPath, false);
+    });
+
+    await withEnv({ PI_CODING_AGENT_DIR: dir, PI_OBS_SHOW_FULL_PATH: "1" }, async () => {
+      const notices: string[] = [];
+      const footer = registerHost().get("footer")!;
+      const ctx = {
+        mode: "tui",
+        ui: { notify: (message: string) => notices.push(message) },
+      };
+      await footer.handler("path", ctx as never);
+      assert.match(notices.at(-1) ?? "", /PI_OBS_SHOW_FULL_PATH pins full paths for this session/);
+    });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("/footer toggle and path explain that interactive mode is required", async () => {
   const dir = mkdtempSync(join(tmpdir(), "footer-non-tui-"));
   try {
