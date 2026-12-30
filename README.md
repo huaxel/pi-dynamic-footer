@@ -120,6 +120,8 @@ Successful readings are cached in `<agent dir>/observability/cache/quota-<provid
 
 | Variable | Effect |
 |---|---|
+| `PI_CODING_AGENT_DIR` | Override pi's agent data directory; tilde paths are expanded |
+| `PI_QUOTA_SESSIONS_FILE` | Override `<agent dir>/quota-sessions.json` for Cursor and CommandCode cookies |
 | `PI_OBS_USAGE_PROVIDERS` | Extra providers to show (see above) |
 | `PI_OBS_USAGE_SOURCE`, `PI_OBS_CODEXBAR_BIN` | CodexBar use (see above) |
 | `PI_OBS_SHOW_FULL_PATH=1` | Show the home-relative path for this session without changing the saved setting |
