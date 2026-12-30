@@ -26,6 +26,12 @@ const ACCOUNTING_SPEC = [
 interface LinePart {
   key: string;
   text: string;
+  width: number;
+}
+
+interface AssembledLine {
+  text: string;
+  width: number;
 }
 
 /**
@@ -40,17 +46,24 @@ function assembleLine(
   spec: ReadonlyArray<{ key: string; rank: number }>,
   sep: string,
   width: number,
-): string {
-  if (!Number.isFinite(width) || width <= 0) return "";
+): AssembledLine {
+  if (!Number.isFinite(width) || width <= 0) return { text: "", width: 0 };
   const rankOf = (key: string) => spec.find((s) => s.key === key)?.rank ?? 0;
   const parts: LinePart[] = spec
     .filter((s) => typeof segments[s.key] === "string" && segments[s.key]!.length > 0)
-    .map((s) => ({ key: s.key, text: segments[s.key]! }));
-  if (parts.length === 0) return "";
+    .map((s) => {
+      const text = segments[s.key]!;
+      return { key: s.key, text, width: visibleWidth(text) };
+    });
+  if (parts.length === 0) return { text: "", width: 0 };
+  const sepWidth = visibleWidth(sep);
   const join = (list: LinePart[]) => list.map((p) => p.text).join(sep);
+  const widthOf = (list: LinePart[]) =>
+    list.reduce((sum, part) => sum + part.width, 0) + sepWidth * Math.max(0, list.length - 1);
 
   let selected = parts.slice();
-  while (visibleWidth(join(selected)) > width) {
+  let lineWidth = widthOf(selected);
+  while (lineWidth > width) {
     let dropIdx = -1;
     let lowest = Number.POSITIVE_INFINITY;
     selected.forEach((p, i) => {
@@ -62,29 +75,33 @@ function assembleLine(
     });
     if (dropIdx < 0) break;
     selected.splice(dropIdx, 1);
+    lineWidth = widthOf(selected);
   }
 
   const line = join(selected);
-  if (visibleWidth(line) <= width) return line;
+  if (lineWidth <= width) return { text: line, width: lineWidth };
 
   // Last resort: keep the context gauge visible by shrinking the model.
-  const model = selected.find((p) => p.key === "modelThink")?.text;
-  const gauge = selected.find((p) => p.key === "contextUsage")?.text;
+  const model = selected.find((p) => p.key === "modelThink");
+  const gauge = selected.find((p) => p.key === "contextUsage");
   if (model && gauge) {
-    const budget = width - visibleWidth(gauge) - visibleWidth(sep);
-    if (budget > 0) return truncateToWidth(model, budget) + sep + gauge;
+    const budget = width - gauge.width - sepWidth;
+    if (budget > 0) {
+      const text = truncateToWidth(model.text, budget) + sep + gauge.text;
+      return { text, width: visibleWidth(text) };
+    }
   }
-  return truncateToWidth(line, width);
+  const text = truncateToWidth(line, width);
+  return { text, width: visibleWidth(text) };
 }
 
 export const defaultAssembler: LayoutAssembler = (segments, width, theme) => {
+  if (!Number.isFinite(width) || width <= 0) return [];
   const sep = " " + theme.fg("dim", "▸") + " ";
 
-  function padLine(text: string): string {
-    if (!Number.isFinite(width) || width <= 0) return "";
-    const w = visibleWidth(text);
-    if (w < width) return text + " ".repeat(width - w);
-    return text;
+  function padLine(line: AssembledLine): string {
+    if (line.width < width) return line.text + " ".repeat(width - line.width);
+    return line.text;
   }
 
   // Line 1 — current generation state (context gauge + model always survive)
@@ -93,11 +110,13 @@ export const defaultAssembler: LayoutAssembler = (segments, width, theme) => {
   const line2 = assembleLine(segments, ACCOUNTING_SPEC, sep, width);
   // Line 3 — quota bars only (separate line so it doesn't crowd accounting)
   const line3 = segments["usageBars"] || "";
+  const line3Width = visibleWidth(line3);
 
   const lines = [line1, line2]
     // Filter before padding: an empty segment list would otherwise be padded
     // into a full-width blank line that survives the check below.
-    .filter((line) => visibleWidth(line) > 0)
+    .filter((line) => line.width > 0)
     .map(padLine);
-  return visibleWidth(line3) > 0 ? [...lines, truncateToWidth(line3, width)] : lines;
+  if (line3Width === 0) return lines;
+  return [...lines, line3Width > width ? truncateToWidth(line3, width) : line3];
 };
