@@ -1,6 +1,6 @@
 {
   "name": "@juanbenjumea/pi-dynamic-footer",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "description": "Configurable pi footer: context usage, model, TPS, tokens, cost, git status, and subscription quota bars.",
   "type": "module",
   "license": "MIT",
