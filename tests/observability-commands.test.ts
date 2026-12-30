@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -39,6 +39,36 @@ function registerHost(setModel: () => Promise<boolean> = async () => true) {
   registerObservability(host as unknown as ExtensionAPI);
   return commands;
 }
+
+test("/footer toggle persists visibility and restores the default footer when disabled", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "footer-toggle-"));
+  try {
+    await withEnv({ PI_CODING_AGENT_DIR: dir }, async () => {
+      const notices: string[] = [];
+      const footers: unknown[] = [];
+      const commands = registerHost();
+      const footer = commands.get("footer")!;
+      const ctx = {
+        mode: "tui",
+        ui: {
+          notify: (message: string) => notices.push(message),
+          setFooter: (value: unknown) => footers.push(value),
+        },
+      };
+      await footer.handler("toggle", ctx as never);
+      assert.equal(footers.at(-1), undefined);
+      assert.match(notices.at(-1) ?? "", /disabled \(default footer restored\)/);
+      const saved = JSON.parse(readFileSync(join(dir, "observability", "settings.json"), "utf8"));
+      assert.equal(saved.footerEnabled, false);
+
+      await footer.handler("toggle", ctx as never);
+      assert.equal(typeof footers.at(-1), "function");
+      assert.match(notices.at(-1) ?? "", /Observability footer enabled/);
+    });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 test("/footer toggle and path explain that interactive mode is required", async () => {
   const dir = mkdtempSync(join(tmpdir(), "footer-non-tui-"));
