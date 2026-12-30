@@ -7,8 +7,9 @@ export function createDefaultSettings(): SettingsConfig {
 
 export function applyPreset(config: SettingsConfig, preset: PresetName): SettingsConfig {
   const next = structuredClone(config);
-  next.preset = preset;
   const p = PRESETS[preset];
+  if (!p) return next;
+  next.preset = preset;
   for (const [key, val] of Object.entries(p) as [SegmentKey, boolean][]) {
     next.segments[key] = val;
   }
@@ -52,7 +53,7 @@ export function setZone(
 }
 
 export function validateSettings(raw: unknown): SettingsConfig {
-  if (!raw || typeof raw !== "object") {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     return createDefaultSettings();
   }
   const r = raw as Record<string, unknown>;
@@ -102,15 +103,15 @@ export function validateSettingsOverride(raw: unknown): SettingsOverride {
   const override: SettingsOverride = {};
 
   if (isPresetName(r.preset)) override.preset = r.preset;
-  if (hasOwn(r, "segments") && r.segments && typeof r.segments === "object") {
+  if (hasOwn(r, "segments") && r.segments && typeof r.segments === "object" && !Array.isArray(r.segments)) {
     const segments: Partial<Record<SegmentKey, boolean>> = {};
     for (const [key, value] of Object.entries(r.segments as Record<string, unknown>)) {
       if (!isSegmentKey(key) || typeof value !== "boolean") continue;
       segments[key] = value;
     }
-    override.segments = segments;
+    if (Object.keys(segments).length > 0) override.segments = segments;
   }
-  if (hasOwn(r, "contextZones") && r.contextZones && typeof r.contextZones === "object") {
+  if (hasOwn(r, "contextZones") && r.contextZones && typeof r.contextZones === "object" && !Array.isArray(r.contextZones)) {
     const zones: Partial<{ expert: number; warning: number }> = {};
     const z = r.contextZones as Record<string, unknown>;
     for (const key of ["expert", "warning"] as const) {
@@ -118,11 +119,14 @@ export function validateSettingsOverride(raw: unknown): SettingsOverride {
         zones[key] = clamp(0, z[key] as number, 100);
       }
     }
-    override.contextZones = zones;
+    if (Object.keys(zones).length > 0) override.contextZones = zones;
   }
   if (typeof r.showFullPath === "boolean") override.showFullPath = r.showFullPath;
   if (typeof r.footerEnabled === "boolean") override.footerEnabled = r.footerEnabled;
-  if (hasOwn(r, "providerAliases")) override.providerAliases = validateProviderAliases(r.providerAliases, true);
+  if (hasOwn(r, "providerAliases")) {
+    const aliases = validateProviderAliases(r.providerAliases, true);
+    if (Object.keys(aliases).length > 0) override.providerAliases = aliases;
+  }
 
   return override;
 }
@@ -138,7 +142,7 @@ export function mergeSettings(base: SettingsConfig, override: SettingsOverride):
   if (override.preset) next = applyPreset(next, override.preset);
   if (override.segments) {
     for (const [key, value] of Object.entries(override.segments)) {
-      if (typeof value === "boolean") next.segments[key as SegmentKey] = value;
+      if (isSegmentKey(key) && typeof value === "boolean") next.segments[key] = value;
     }
   }
   if (override.contextZones) {
@@ -156,7 +160,7 @@ export function mergeSettings(base: SettingsConfig, override: SettingsOverride):
     const aliases = new Map(Object.entries(next.providerAliases ?? {}));
     for (const [from, to] of Object.entries(override.providerAliases)) {
       if (to === null) aliases.delete(from);
-      else aliases.set(from, to);
+      else if (typeof to === "string" && from !== to) aliases.set(from, to);
     }
     next.providerAliases = Object.fromEntries(aliases);
   }
@@ -234,7 +238,7 @@ function hasOwn(value: Record<string, unknown>, key: string): boolean {
 }
 
 function isSegmentKey(key: string): key is SegmentKey {
-  return key in DEFAULT_SETTINGS.segments;
+  return Object.hasOwn(DEFAULT_SETTINGS.segments, key);
 }
 
 export function updateSetting(
@@ -288,9 +292,13 @@ export function updateSetting(
       next.showFullPath = value === "true";
       break;
     }
+    case "footerEnabled": {
+      next.footerEnabled = value === "true";
+      break;
+    }
     case "expertZone": {
       const previousWarning = next.contextZones.warning;
-      next = setZone(next, "expert", parseInt(value, 10));
+      next = setZone(next, "expert", parseZoneValue(value));
       // setZone clamps the sibling threshold; report it so the settings row for
       // `warningZone` shows the value that was actually saved.
       if (next.contextZones.warning !== previousWarning) {
@@ -300,7 +308,7 @@ export function updateSetting(
     }
     case "warningZone": {
       const previousExpert = next.contextZones.expert;
-      next = setZone(next, "warning", parseInt(value, 10));
+      next = setZone(next, "warning", parseZoneValue(value));
       if (next.contextZones.expert !== previousExpert) {
         derivedUpdates.push({ id: "expertZone", value: String(next.contextZones.expert) });
       }
@@ -317,13 +325,19 @@ function isPresetName(v: unknown): v is PresetName {
 
 function validateSegments(raw: unknown): Record<SegmentKey, boolean> {
   const segments = { ...DEFAULT_SETTINGS.segments };
-  if (!raw || typeof raw !== "object") return segments;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return segments;
   for (const [key, val] of Object.entries(raw)) {
-    if (key in segments && typeof val === "boolean") {
-      segments[key as SegmentKey] = val;
+    if (isSegmentKey(key) && typeof val === "boolean") {
+      segments[key] = val;
     }
   }
   return segments;
+}
+
+function parseZoneValue(value: string): number {
+  const trimmed = value.trim();
+  if (!/^\d+$/.test(trimmed)) return Number.NaN;
+  return Number(trimmed);
 }
 
 /**

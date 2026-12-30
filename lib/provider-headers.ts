@@ -37,11 +37,15 @@ export function recordProviderResponseHeaders(
   headers: Record<string, string> | undefined,
   now: number = Date.now(),
 ): void {
-  if (!headers || typeof headers !== "object") return;
+  if (!headers || typeof headers !== "object" || !Number.isFinite(now)) return;
   // The windows ride both 200s and 429s: a rejected request reports the window
   // that rejected it, which is exactly when the number matters most.
   void status;
-  const windows = parseClaudeRateLimitHeaders(headers);
+  const normalized: Record<string, string> = {};
+  for (const [name, value] of Object.entries(headers)) {
+    if (typeof value === "string") normalized[name] = value;
+  }
+  const windows = parseClaudeRateLimitHeaders(normalized);
   if (windows.length === 0) return;
   samples.set("claude", { windows, observedAt: now });
 }
@@ -72,7 +76,7 @@ export function mergeProviderHeaderWindows(
   const sample = samples.get(provider);
   // Only a strictly older sample defers to the snapshot: on a tie the response
   // header is the newer observation of the two.
-  if (!sample || sample.observedAt < snapshot.fetchedAt) return snapshot;
+  if (!sample || sample.windows.length === 0 || sample.observedAt < snapshot.fetchedAt) return snapshot;
 
   const fresh = new Map(sample.windows.map((window) => [window.label, window]));
   const replaced = new Set<string>();
@@ -82,8 +86,8 @@ export function mergeProviderHeaderWindows(
     replaced.add(window.label);
     return observed;
   });
-  for (const window of sample.windows) {
-    if (!replaced.has(window.label)) windows.push(window);
+  for (const [label, window] of fresh) {
+    if (!replaced.has(label)) windows.push(window);
   }
   return { ...snapshot, windows };
 }

@@ -1,5 +1,6 @@
 import { basename } from "node:path";
 import { paceOf, type QuotaWindow } from "@juanbenjumea/pi-provider-usage-fetcher";
+import { quotaProviderKey } from "../quota-provider.ts";
 import type { ThemeColor } from "@earendil-works/pi-coding-agent";
 import type { SegmentRenderer, FooterInput } from "./types.js";
 import {
@@ -17,7 +18,11 @@ const BAR_FILLED = "━";
 
 /** Provider label for the usage bars: lower-case, hyphenated, unprefixed. */
 function providerTag(provider: string | undefined): string {
-  const cleaned = (provider ?? "").trim().toLowerCase().replace(/\s+/g, "-");
+  const cleaned = (provider ?? "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, "-")
+    .replace(/^-+|-+$/g, "");
   return cleaned || "quota";
 }
 const BAR_EMPTY = "─";
@@ -43,7 +48,7 @@ const PROVIDER_SHORT: Record<string, string> = {
 };
 
 function stripProvider(modelId: string): string {
-  const m = modelId.match(/^([a-z][a-z0-9._-]+)[:\/]/);
+  const m = modelId.match(/^([a-z][a-z0-9._-]*)[:\/]/);
   if (m) {
     const short = PROVIDER_SHORT[m[1]];
     if (short) return short + ":" + modelId.slice(m[0].length);
@@ -55,7 +60,8 @@ function maxQuotaPercent(input: FooterInput): number {
   if (!input.quotaUsage?.windows?.length) return 0;
   const values = input.quotaUsage.windows
     .map((window) => window.usedPercent)
-    .filter((value) => Number.isFinite(value));
+    .filter((value) => Number.isFinite(value))
+    .map((value) => Math.max(0, Math.min(100, value)));
   return values.length > 0 ? Math.max(...values) : 0;
 }
 
@@ -92,6 +98,7 @@ function renderUsageBar(
 
 /** Compact time-to-run-out: `45m`, `3h`, `28h`, `2d4h`. */
 function fmtEta(ms: number): string {
+  if (!Number.isFinite(ms)) return "";
   const minutes = Math.max(1, Math.round(ms / 60_000));
   if (minutes < 60) return `${minutes}m`;
   const hours = Math.round(minutes / 60);
@@ -107,15 +114,16 @@ function renderUsageWindow(window: QuotaWindow, theme: FooterInput["theme"]): st
   const dim = (s: string) => theme.fg("dim", s);
   const { label, usedPercent, resetsIn } = window;
   const bar = renderUsageBar(usedPercent, 3, theme);
-  const pct = usedPercent > 0 ? dim(`${Math.round(usedPercent)}%`) : "";
-  const reset = usedPercent > 30 && resetsIn ? dim(` ↻ ${resetsIn}`) : "";
+  const safePercent = Number.isFinite(usedPercent) ? Math.max(0, Math.min(100, usedPercent)) : 0;
+  const pct = safePercent > 0 ? dim(`${Math.round(safePercent)}%`) : "";
+  const reset = safePercent > 30 && resetsIn ? dim(` ↻ ${resetsIn}`) : "";
   // Burning faster than the window refills: say when it runs out, not just how
   // much is gone. Only windows that report a length and a reset can be paced.
   const pace = paceOf(window);
-  const eta =
-    pace?.kind === "fast" && pace.runsOutInMs !== undefined
-      ? theme.fg("warning", ` ▼${fmtEta(pace.runsOutInMs)}`)
-      : "";
+  const etaText = pace?.kind === "fast" && pace.runsOutInMs !== undefined
+    ? fmtEta(pace.runsOutInMs)
+    : "";
+  const eta = etaText ? theme.fg("warning", ` ▼${etaText}`) : "";
   return `${dim(label)}${bar}${pct}${reset}${eta}`;
 }
 
@@ -198,15 +206,17 @@ export const builtinRenderers: Record<string, SegmentRenderer> = {
   },
 
   git(input) {
-    const { gitBranch, gitDiffAdded, gitDiffRemoved, theme } = input;
+    const { gitBranch, theme } = input;
     if (!gitBranch) return "";
-    const dirty = input.gitDirty === true || gitDiffAdded > 0 || gitDiffRemoved > 0;
+    const added = Number.isFinite(input.gitDiffAdded) ? Math.max(0, input.gitDiffAdded) : 0;
+    const removed = Number.isFinite(input.gitDiffRemoved) ? Math.max(0, input.gitDiffRemoved) : 0;
+    const dirty = input.gitDirty === true || added > 0 || removed > 0;
     let text = theme.fg(dirty ? "warning" : "dim", gitBranch);
-    if (gitDiffAdded > 0) {
-      text += ` ${theme.fg("success", `+${gitDiffAdded}`)}`;
+    if (added > 0) {
+      text += ` ${theme.fg("success", `+${added}`)}`;
     }
-    if (gitDiffRemoved > 0) {
-      text += ` ${theme.fg("error", `-${gitDiffRemoved}`)}`;
+    if (removed > 0) {
+      text += ` ${theme.fg("error", `-${removed}`)}`;
     }
     return text;
   },
@@ -251,8 +261,10 @@ export const builtinRenderers: Record<string, SegmentRenderer> = {
   },
 
   tokens(input) {
-    const { totalInputTokens, totalOutputTokens, theme } = input;
-    return theme.fg("dim", `↑${fmtTokens(totalInputTokens)} ↓${fmtTokens(totalOutputTokens)}`);
+    const { theme } = input;
+    const inputTokens = Number.isFinite(input.totalInputTokens) ? Math.max(0, input.totalInputTokens) : 0;
+    const outputTokens = Number.isFinite(input.totalOutputTokens) ? Math.max(0, input.totalOutputTokens) : 0;
+    return theme.fg("dim", `↑${fmtTokens(inputTokens)} ↓${fmtTokens(outputTokens)}`);
   },
 
   tps(input) {
@@ -263,40 +275,46 @@ export const builtinRenderers: Record<string, SegmentRenderer> = {
       // to turn start when no tokens have streamed yet.
       const genStart = currentTurnFirstTokenTime ?? currentTurnStartTime;
       const elapsed = (Date.now() - genStart) / 1000;
-      const liveTok = elapsed > 0 && currentTurnOutputTokens > 0
+      const liveTok = elapsed > 0 && Number.isFinite(currentTurnOutputTokens) && currentTurnOutputTokens > 0
         ? currentTurnOutputTokens / elapsed
         : 0;
-      if (liveTok > 0) {
+      if (Number.isFinite(liveTok) && liveTok > 0) {
         return theme.fg("accent", `⚡${liveTok.toFixed(0)} tok/s`);
       }
       // Fall back to update-rate when no token data available
-      const upd = elapsed > 0 ? input.currentTurnUpdateCount / elapsed : 0;
-      return theme.fg("accent", `⚡${upd.toFixed(1)} upd/s`);
-    } else if (lastTurnTps > 0) {
+      const upd = elapsed > 0 && Number.isFinite(input.currentTurnUpdateCount)
+        ? Math.max(0, input.currentTurnUpdateCount) / elapsed
+        : 0;
+      return theme.fg("accent", `⚡${(Number.isFinite(upd) ? upd : 0).toFixed(1)} upd/s`);
+    } else if (Number.isFinite(lastTurnTps) && lastTurnTps > 0) {
       return theme.fg("dim", `⚡${lastTurnTps.toFixed(1)} tok/s`);
     }
     return "";
   },
 
   cost(input) {
-    const { totalCost, theme } = input;
-    return theme.fg("dim", `$${totalCost.toFixed(2)}`);
+    const { theme } = input;
+    const cost = Number.isFinite(input.totalCost) ? Math.max(0, input.totalCost) : 0;
+    return theme.fg("dim", `$${cost.toFixed(2)}`);
   },
 
   cache(input) {
-    const { totalCacheRead, totalInputTokens, theme } = input;
-    if (totalCacheRead <= 0) return "";
+    const { theme } = input;
+    const cacheRead = Number.isFinite(input.totalCacheRead) ? Math.max(0, input.totalCacheRead) : 0;
+    const inputTokens = Number.isFinite(input.totalInputTokens) ? Math.max(0, input.totalInputTokens) : 0;
+    if (cacheRead <= 0) return "";
     // `input` excludes cache hits in pi-ai usage, so the prompt denominator is
     // uncached input plus cacheRead—not generated output tokens.
-    const total = totalCacheRead + Math.max(0, totalInputTokens);
+    const total = cacheRead + inputTokens;
     if (total <= 0) return "";
-    const pct = Math.round((totalCacheRead / total) * 100);
+    const pct = Math.round((cacheRead / total) * 100);
     const color = pct >= 70 ? "success" : pct >= 40 ? "dim" : "warning";
     return theme.fg(color, `cache ${pct}%`);
   },
 
   turnCount(input) {
     const { turnNumber, theme } = input;
+    if (!Number.isFinite(turnNumber) || turnNumber <= 0) return "";
     return theme.fg("dim", `#${turnNumber}`);
   },
 
@@ -312,7 +330,7 @@ export const builtinRenderers: Record<string, SegmentRenderer> = {
     const seen = new Set<string>();
     const rendered: string[] = [];
     for (const snapshot of snapshots) {
-      const key = snapshot.provider.toLowerCase();
+      const key = quotaProviderKey(snapshot.provider);
       if (seen.has(key)) continue;
       seen.add(key);
       const text = renderUsageBars(snapshot, theme);

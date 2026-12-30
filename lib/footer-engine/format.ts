@@ -1,4 +1,5 @@
 import { homedir } from "node:os";
+import { sep } from "node:path";
 import type { ThemeColor } from "@earendil-works/pi-coding-agent";
 
 export function fmtDuration(ms: number): string {
@@ -24,7 +25,7 @@ export function fmtTokens(n: number): string {
 
 export function shortenPath(p: string): string {
   const home = homedir();
-  if (home && (p === home || p.startsWith(`${home}/`))) {
+  if (home && (p === home || p.startsWith(home + sep) || p.startsWith(`${home}/`))) {
     return `~${p.slice(home.length)}`;
   }
   return p;
@@ -43,6 +44,7 @@ export function thinkingColor(level: string): ThemeColor {
     case "high":
       return "thinkingHigh";
     case "xhigh":
+    case "max":
       return "thinkingXhigh";
     default:
       return "thinkingOff";
@@ -50,6 +52,7 @@ export function thinkingColor(level: string): ThemeColor {
 }
 
 export function contextUsageColor(pct: number, expert: number, warning: number): ThemeColor {
+  if (!Number.isFinite(pct)) return "success";
   if (pct <= expert) return "success";
   if (pct <= warning) return "warning";
   return "error";

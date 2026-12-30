@@ -57,65 +57,56 @@ const CODEXBAR_PROVIDER_IDS: readonly string[] = [
 const CODEXBAR_ID_SET = new Set(CODEXBAR_PROVIDER_IDS);
 
 /**
- * pi provider id (or shared-fetcher alias) → CodexBar id, where the two differ.
+ * Provider identities in one place: CodexBar id, the footer/fetcher key it
+ * renders as, and any other pi ids that mean the same meter.
  *
- * `fetchQuota` runs `detectProvider` first, so aliases reach this table already
- * canonicalized; the alias entries here keep direct adapter calls (and the
- * reverse mapping) honest.
+ * Both directions are built from this table so the forward and reverse lookups
+ * cannot drift apart.
  */
-const PI_TO_CODEXBAR: Record<string, string> = {
-  anthropic: "claude",
-  "openai-codex": "codex",
-  "opencode-go": "opencodego",
-  opencode: "opencode",
-  "github-copilot": "copilot",
-  "kimi-coding": "kimi",
-  "cline-pass": "clinepass",
-  "google-gemini-cli": "gemini",
-  "google-vertex": "vertexai",
-  "vercel-ai-gateway": "vercel",
-  "amazon-bedrock": "bedrock",
-  azure: "azure-openai",
-  moonshotai: "moonshot",
-  "moonshotai-cn": "moonshot",
-  "minimax-cn": "minimax",
-  "zai-coding-cn": "zai",
-};
+const PROVIDER_MAPPINGS: ReadonlyArray<{
+  codexbar: string;
+  footer: string;
+  aliases?: readonly string[];
+}> = [
+  { codexbar: "claude", footer: "claude", aliases: ["anthropic"] },
+  { codexbar: "codex", footer: "codex", aliases: ["openai-codex"] },
+  { codexbar: "opencodego", footer: "opencode-go" },
+  { codexbar: "opencode", footer: "opencode" },
+  { codexbar: "copilot", footer: "copilot", aliases: ["github-copilot"] },
+  { codexbar: "kimi", footer: "kimi", aliases: ["kimi-coding"] },
+  { codexbar: "clinepass", footer: "cline-pass" },
+  { codexbar: "gemini", footer: "gemini", aliases: ["google-gemini-cli"] },
+  { codexbar: "vertexai", footer: "google-vertex" },
+  { codexbar: "vercel", footer: "vercel-ai-gateway" },
+  { codexbar: "bedrock", footer: "amazon-bedrock" },
+  { codexbar: "azure-openai", footer: "azure" },
+  { codexbar: "moonshot", footer: "moonshotai", aliases: ["moonshotai-cn"] },
+  { codexbar: "minimax", footer: "minimax", aliases: ["minimax-cn"] },
+  { codexbar: "zai", footer: "zai", aliases: ["zai-coding-cn"] },
+];
 
-/**
- * Reverse of the table above, used when CodexBar's enabled providers are turned
- * into footer bars: a CodexBar id must land on the same key the active model
- * and the shared fetcher use, or the same allowance renders twice.
- */
-const CODEXBAR_TO_PI: Record<string, string> = {
-  codex: "codex",
-  opencodego: "opencode-go",
-  opencode: "opencode",
-  copilot: "copilot",
-  kimi: "kimi",
-  clinepass: "cline-pass",
-  gemini: "gemini",
-  vertexai: "google-vertex",
-  vercel: "vercel-ai-gateway",
-  bedrock: "amazon-bedrock",
-  "azure-openai": "azure",
-  moonshot: "moonshotai",
-  minimax: "minimax",
-  zai: "zai",
-};
+const PI_TO_CODEXBAR: Record<string, string> = {};
+const CODEXBAR_TO_PI: Record<string, string> = {};
+for (const mapping of PROVIDER_MAPPINGS) {
+  CODEXBAR_TO_PI[mapping.codexbar] = mapping.footer;
+  PI_TO_CODEXBAR[mapping.footer] = mapping.codexbar;
+  for (const alias of mapping.aliases ?? []) PI_TO_CODEXBAR[alias] = mapping.codexbar;
+}
 
 /** The CodexBar provider id for a pi provider, or null when CodexBar cannot serve it. */
 export function codexbarProviderId(piProvider: string): string | null {
+  if (typeof piProvider !== "string") return null;
   const normalized = piProvider.trim().toLowerCase();
   if (!normalized) return null;
-  const id = PI_TO_CODEXBAR[normalized] ?? normalized;
+  const id = Object.hasOwn(PI_TO_CODEXBAR, normalized) ? PI_TO_CODEXBAR[normalized]! : normalized;
   return CODEXBAR_ID_SET.has(id) ? id : null;
 }
 
 /** The footer key for a CodexBar provider id (identity when the ids agree). */
 export function piProviderFromCodexbar(codexbarId: string): string {
+  if (typeof codexbarId !== "string") return "";
   const id = codexbarId.trim().toLowerCase();
-  return CODEXBAR_TO_PI[id] ?? id;
+  return Object.hasOwn(CODEXBAR_TO_PI, id) ? CODEXBAR_TO_PI[id]! : id;
 }
 
 /**
@@ -135,7 +126,9 @@ export function codexbarConfigPath(env: NodeJS.ProcessEnv = process.env, home = 
 }
 
 function expandTilde(path: string, home: string): string {
-  return path.startsWith("~") ? join(home, path.slice(1)) : path;
+  if (path === "~") return home;
+  if (path.startsWith("~/") || path.startsWith("~\\")) return join(home, path.slice(2));
+  return path;
 }
 
 /**
@@ -292,7 +285,8 @@ export async function fetchCodexbarUsage(
   if (pending) return pending;
 
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  const promise = runCodexbar(bin, id, timeoutMs).then((snapshot) => {
+  const childEnv = options.env ?? process.env;
+  const promise = runCodexbar(bin, id, timeoutMs, childEnv).then((snapshot) => {
     if (!snapshot.error) remember(id, snapshot);
     return snapshot;
   }).finally(() => {
@@ -322,7 +316,12 @@ function remember(id: string, snapshot: QuotaSnapshot): void {
   }
 }
 
-async function runCodexbar(bin: string, id: string, timeoutMs: number): Promise<QuotaSnapshot> {
+async function runCodexbar(
+  bin: string,
+  id: string,
+  timeoutMs: number,
+  childEnv: NodeJS.ProcessEnv,
+): Promise<QuotaSnapshot> {
   try {
     const { stdout } = await execFileAsync(
       bin,
@@ -332,7 +331,7 @@ async function runCodexbar(bin: string, id: string, timeoutMs: number): Promise<
         maxBuffer: 8 * 1024 * 1024,
         windowsHide: true,
         // The CLI resolves credentials from the same env pi inherits.
-        env: process.env,
+        env: childEnv,
       },
     );
     return parseCodexbarOutput(id, stdout);
@@ -361,10 +360,12 @@ export function parseCodexbarOutput(id: string, stdout: string): QuotaSnapshot {
     return errorSnapshot(id, "invalid codexbar output");
   }
   const entries = Array.isArray(parsed) ? parsed : [parsed];
+  const wanted = id.trim().toLowerCase();
   const entry = entries.find(
     (candidate): candidate is CodexbarEntry =>
       Boolean(candidate) && typeof candidate === "object" &&
-      (candidate as CodexbarEntry).provider === id,
+      typeof (candidate as CodexbarEntry).provider === "string" &&
+      ((candidate as CodexbarEntry).provider as string).trim().toLowerCase() === wanted,
   ) ?? entries.find((candidate): candidate is CodexbarEntry => Boolean(candidate) && typeof candidate === "object");
   if (!entry) return errorSnapshot(id, "invalid codexbar output");
 
@@ -385,6 +386,7 @@ export function parseCodexbarOutput(id: string, stdout: string): QuotaSnapshot {
 }
 
 function errorMessage(error: unknown): string | null {
+  if (typeof error === "string") return error.trim() ? truncate(error.trim()) : "codexbar failed";
   if (!error || typeof error !== "object") return null;
   const message = (error as { message?: unknown }).message;
   if (typeof message !== "string" || !message.trim()) return "codexbar failed";
@@ -476,8 +478,12 @@ function creditWindows(usage: Record<string, unknown>): QuotaWindow[] {
     for (const row of rows) {
       if (!row || typeof row !== "object") continue;
       const { label, value } = row as { label?: unknown; value?: unknown };
-      if (typeof label !== "string" || typeof value !== "string") continue;
-      const amount = parseAmount(value);
+      if (typeof label !== "string") continue;
+      const amount = typeof value === "number" && Number.isFinite(value)
+        ? value
+        : typeof value === "string"
+          ? parseAmount(value)
+          : undefined;
       if (amount === undefined) continue;
       const name = label.trim().toLowerCase();
       if (name === "used" || name === "spent") used = amount;
@@ -493,10 +499,27 @@ function creditWindows(usage: Record<string, unknown>): QuotaWindow[] {
   return [];
 }
 
-/** `$19.67`, `€1,234.50`, `1 234` → number; anything else undefined. */
+/** `$19.67`, `€1,234.50`, `1 234`, `1.234,50` → number; anything else undefined. */
 function parseAmount(value: string): number | undefined {
-  const cleaned = value.replace(/[^\d.,-]/g, "").replace(/,/g, "");
+  let cleaned = value.replace(/[^\d.,-]/g, "");
   if (!cleaned) return undefined;
+  const lastDot = cleaned.lastIndexOf(".");
+  const lastComma = cleaned.lastIndexOf(",");
+  if (lastComma >= 0 && lastDot >= 0) {
+    if (lastComma > lastDot) {
+      // European style: dots group thousands, comma is the decimal separator.
+      cleaned = cleaned.replace(/\./g, "").replace(/,/g, ".");
+    } else {
+      cleaned = cleaned.replace(/,/g, "");
+    }
+  } else if (lastComma >= 0) {
+    const commaCount = cleaned.split(",").length - 1;
+    const decimals = cleaned.length - lastComma - 1;
+    // `1,234` and `1,234,567` group thousands; `12,5` is a decimal comma.
+    cleaned = commaCount > 1 || decimals === 3
+      ? cleaned.replace(/,/g, "")
+      : cleaned.replace(",", ".");
+  }
   const amount = Number(cleaned);
   return Number.isFinite(amount) ? amount : undefined;
 }

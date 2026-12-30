@@ -89,6 +89,9 @@ export async function loadScopedSettings(options: {
     raw = await projectStorage
       .json<unknown>("settings", {
         defaults: {},
+        // A project file is read-only input here; an unreadable one is ignored,
+        // not copied into the repository as a corrupt-file artifact.
+        preserveCorrupt: false,
         onCorrupt: () => {
           corrupt = true;
         },
@@ -104,6 +107,16 @@ export async function loadScopedSettings(options: {
     };
   }
   if (corrupt) {
+    return {
+      config: globalConfig,
+      globalConfig,
+      scope: "global",
+      storage: options.globalStorage,
+      fromProject: false,
+    };
+  }
+
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
     return {
       config: globalConfig,
       globalConfig,

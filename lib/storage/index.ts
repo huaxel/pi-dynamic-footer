@@ -3,21 +3,17 @@ import { join } from "node:path";
 
 import { createFileBackend, type FileBackendOptions } from "./file-backend.js";
 import { createJsonStore } from "./json-store.js";
-import { createJsonlStore } from "./jsonl-store.js";
 import { createMemoryBackend } from "./memory-backend.js";
 import type { JsonStoreOptions, RawBackend, Storage } from "./types.js";
 
 export { createFileBackend, type FileBackendOptions } from "./file-backend.js";
 export { createMemoryBackend } from "./memory-backend.js";
-export type { JsonStore, JsonStoreOptions, JsonlStore, RawBackend, Storage } from "./types.js";
+export type { JsonStore, JsonStoreOptions, RawBackend, Storage } from "./types.js";
 
 export function createStorage(backend: RawBackend): Storage {
   return {
     json<T>(name: string, options?: JsonStoreOptions<T>) {
       return createJsonStore(backend, name, options);
-    },
-    jsonl(name: string) {
-      return createJsonlStore(backend, name);
     },
   };
 }
@@ -28,7 +24,13 @@ export function createStorage(backend: RawBackend): Storage {
  * custom agent dir carries them too.
  */
 export function getAgentDir(): string {
-  return process.env.PI_CODING_AGENT_DIR?.trim() || join(homedir(), ".pi", "agent");
+  const configured = process.env.PI_CODING_AGENT_DIR?.trim();
+  if (!configured) return join(homedir(), ".pi", "agent");
+  if (configured === "~") return homedir();
+  if (configured.startsWith("~/") || configured.startsWith("~\\")) {
+    return join(homedir(), configured.slice(2));
+  }
+  return configured;
 }
 
 export function getDefaultObservabilityDir(): string {

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { JsonStore, JsonStoreOptions, RawBackend } from "./types.js";
 
 export function createJsonStore<T>(
@@ -17,7 +18,7 @@ export function createJsonStore<T>(
    * it; null when the copy itself failed.
    */
   async function preserveCorruptFile(text: string): Promise<string | null> {
-    const backup = `${name}.corrupt-${Date.now()}.json`;
+    const backup = `${name}.corrupt-${Date.now()}-${randomUUID().slice(0, 8)}.json`;
     try {
       await backend.write(backup, text);
       console.error(`[storage] corrupt JSON in ${fileName}, preserved as ${backup}`);
@@ -41,25 +42,36 @@ export function createJsonStore<T>(
     }
   }
 
+  function cloneDefaults(value: T): T {
+    try {
+      return structuredClone(value);
+    } catch {
+      return value;
+    }
+  }
+
   return {
     async load(): Promise<T> {
       const text = await backend.read(fileName);
       if (text === undefined) {
-        if (defaults !== undefined) return defaults;
+        if (defaults !== undefined) return cloneDefaults(defaults);
         throw new Error(`Missing file and no defaults for ${fileName}`);
       }
       try {
         return JSON.parse(text) as T;
       } catch (err) {
-        const backup = await preserveCorruptFile(text);
+        const backup = options?.preserveCorrupt === false ? null : await preserveCorruptFile(text);
         reportCorrupt(backup);
-        if (defaults !== undefined) return defaults;
+        if (defaults !== undefined) return cloneDefaults(defaults);
         throw err;
       }
     },
 
     async save(value: T): Promise<void> {
       const text = JSON.stringify(value, null, 2);
+      if (typeof text !== "string") {
+        throw new Error(`Cannot serialize ${fileName}`);
+      }
       await backend.write(fileName, text);
     },
   };

@@ -4,7 +4,6 @@ export type {
   FooterInput,
   SegmentRenderer,
   LayoutAssembler,
-  FooterEngineOptions,
 } from "./types.js";
 export type { QuotaSnapshot } from "../quota-provider.ts";
 
@@ -22,35 +21,21 @@ export { defaultAssembler } from "./layout.js";
 
 import { builtinRenderers } from "./segments.js";
 import { defaultAssembler } from "./layout.js";
-import type { FooterInput, FooterEngineOptions } from "./types.js";
+import type { FooterInput } from "./types.js";
 
 export function renderFooter(input: FooterInput, width: number): string[] {
   const segments: Record<string, string> = {};
   for (const [key, renderer] of Object.entries(builtinRenderers)) {
     if (input.settings.segments[key as keyof FooterInput["settings"]["segments"]]) {
-      segments[key] = renderer(input);
+      try {
+        segments[key] = renderer(input);
+      } catch {
+        // One broken segment must not take the whole footer down.
+        segments[key] = "";
+      }
     } else {
       segments[key] = "";
     }
   }
   return defaultAssembler(segments, width, input.theme);
-}
-
-export function createFooterEngine(options: FooterEngineOptions) {
-  const segmentRenderers = { ...builtinRenderers, ...options.segments };
-  const assembler = options.layout ?? defaultAssembler;
-
-  return {
-    render(input: FooterInput, width: number): string[] {
-      const segments: Record<string, string> = {};
-      for (const [key, renderer] of Object.entries(segmentRenderers)) {
-        if (input.settings.segments[key as keyof FooterInput["settings"]["segments"]]) {
-          segments[key] = renderer(input);
-        } else {
-          segments[key] = "";
-        }
-      }
-      return assembler(segments, width, input.theme);
-    },
-  };
 }

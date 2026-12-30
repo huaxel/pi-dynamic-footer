@@ -5,13 +5,13 @@ import { join } from "node:path";
 import test from "node:test";
 
 import { fmtTokens, rainbowText, shortenPath } from "../lib/footer-engine/format.js";
-import { createFooterEngine, defaultAssembler } from "../lib/footer-engine/index.js";
+import { defaultAssembler } from "../lib/footer-engine/index.js";
 import { builtinRenderers } from "../lib/footer-engine/segments.js";
 import { applyPreset, createDefaultSettings, setZone, updateSetting, validateSettings } from "../lib/settings/domain.js";
 import { createFileBackend } from "../lib/storage/file-backend.js";
 import { createMemoryBackend } from "../lib/storage/memory-backend.js";
 import { createStorage, getAgentDir, getDefaultObservabilityDir } from "../lib/storage/index.js";
-import { createMemorySettingsStorage, createSettingsManager, loadSettings, saveSettings, toSettingsListItems } from "../lib/settings/index.js";
+import { createMemorySettingsStorage, loadSettings, saveSettings, toSettingsListItems } from "../lib/settings/index.js";
 import {
   clampPercent,
   formatResetTime,
@@ -57,6 +57,7 @@ test("settings reject invalid zones and persist context dependencies", () => {
     preset: "standard",
     segments: {
       modelThink: true,
+      provider: true,
       runtime: true,
       pwd: true,
       git: true,
@@ -67,6 +68,8 @@ test("settings reject invalid zones and persist context dependencies", () => {
       tokens: true,
       tps: true,
       cost: true,
+      cache: true,
+      turnCount: false,
       usageBars: true,
     },
     contextZones: { expert: 70, warning: 85 },
@@ -82,17 +85,17 @@ test("settings reject invalid zones and persist context dependencies", () => {
   assert.equal(result.config.segments.contextNumbers, false);
 });
 
-test("memory storage serializes concurrent mutations and supports zero trimming", async () => {
+test("memory storage serializes concurrent mutations", async () => {
   const backend = createMemoryBackend();
   await Promise.all([
-    backend.append("history.jsonl", "one"),
-    backend.append("history.jsonl", "two"),
-    backend.append("history.jsonl", "three"),
+    backend.write("one.json", "one"),
+    backend.write("two.json", "two"),
+    backend.write("three.json", "three"),
   ]);
-  const lines = await backend.readLines("history.jsonl");
-  assert.equal(lines.length, 3);
-  await backend.trimLines("history.jsonl", 0);
-  assert.deepEqual(await backend.readLines("history.jsonl"), []);
+  assert.deepEqual(
+    await Promise.all(["one.json", "two.json", "three.json"].map((name) => backend.read(name))),
+    ["one", "two", "three"],
+  );
 });
 
 test("a corrupt settings file is preserved before defaults replace it", async () => {
@@ -169,21 +172,19 @@ test("loadSettings forwards the corruption report to its caller", async () => {
   assert.ok(reported[0], "the backup name reaches the caller");
 });
 
-test("file storage preserves concurrent appends and zero trimming", async () => {
+test("file storage preserves concurrent writes with private permissions", async () => {
   const dir = await mkdtemp(join(tmpdir(), "pi-obs-test-"));
   try {
     const first = createFileBackend({ dir });
     const second = createFileBackend({ dir });
     await Promise.all([
-      first.append("history.jsonl", "one"),
-      second.append("history.jsonl", "two"),
-      first.append("history.jsonl", "three"),
+      first.write("one.json", "one"),
+      second.write("two.json", "two"),
+      first.write("three.json", "three"),
     ]);
-    assert.equal((await first.readLines("history.jsonl")).length, 3);
+    assert.equal(await first.read("two.json"), "two");
     assert.equal((await stat(dir)).mode & 0o777, 0o700);
-    assert.equal((await stat(join(dir, "history.jsonl"))).mode & 0o777, 0o600);
-    await second.trimLines("history.jsonl", 0);
-    assert.deepEqual(await first.readLines("history.jsonl"), []);
+    assert.equal((await stat(join(dir, "one.json"))).mode & 0o777, 0o600);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -194,7 +195,7 @@ test("file storage rejects names that escape its directory", async () => {
   try {
     const backend = createFileBackend({ dir });
     await assert.rejects(backend.write("../outside", "nope"), /Invalid storage file name/);
-    await assert.rejects(backend.append("nested/history.jsonl", "nope"), /Invalid storage file name/);
+    await assert.rejects(backend.write("nested/history.jsonl", "nope"), /Invalid storage file name/);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -203,14 +204,12 @@ test("file storage rejects names that escape its directory", async () => {
 test("file storage methods work when detached from the backend object", async () => {
   const dir = await mkdtemp(join(tmpdir(), "pi-obs-test-"));
   try {
-    // The backend hands out plain functions, so a caller may keep `readLines`
-    // on its own. Those must not depend on `this`.
-    const { append, readLines, trimLines, read } = createFileBackend({ dir });
-    await append("history.jsonl", "one");
-    await append("history.jsonl", "two");
-    assert.deepEqual(await readLines("history.jsonl"), ["one", "two"]);
-    await trimLines("history.jsonl", 1);
-    assert.equal((await read("history.jsonl"))?.trim(), "two");
+    // The backend hands out plain functions, so a caller may keep `write` and
+    // `read` on their own. Those must not depend on `this`.
+    const { write, read } = createFileBackend({ dir });
+    await write("note.json", "one");
+    await write("note.json", "two");
+    assert.equal((await read("note.json"))?.trim(), "two");
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -422,58 +421,6 @@ test("git segment marks untracked changes as dirty", () => {
     theme,
   } as never);
   assert.equal(rendered, "main");
-});
-
-test("footer engine applies custom segment renderers", () => {
-  const theme = { fg: (_color: string, text: string) => text } as never;
-  const settings = createDefaultSettings();
-  const engine = createFooterEngine({
-    segments: { modelThink: () => "custom-model" },
-  });
-  const lines = engine.render({
-    model: "model",
-    provider: "provider",
-    thinkingLevel: "medium",
-    runtimeMs: 1_000,
-    isStreaming: false,
-    currentTurnStartTime: null,
-    currentTurnFirstTokenTime: null,
-    currentTurnUpdateCount: 0,
-    lastTurnTps: 0,
-    totalInputTokens: 0,
-    totalOutputTokens: 0,
-    totalCost: 0,
-    totalCacheRead: 0,
-    currentTurnOutputTokens: 0,
-    turnNumber: 1,
-    fastModeSupported: false,
-    fastModeEnabled: false,
-    serviceTier: null,
-    contextUsage: null,
-    cwd: "/tmp",
-    showFullPath: false,
-    gitBranch: null,
-    gitDiffAdded: 0,
-    gitDiffRemoved: 0,
-    settings,
-    theme,
-    quotaUsage: null,
-  }, 100);
-  assert.match(lines[0]!, /custom-model/);
-});
-
-test("settings manager persists changes through storage", async () => {
-  const storage = createMemorySettingsStorage();
-  const manager = createSettingsManager(storage);
-  await manager.load();
-  manager.setSegment("usageBars", false);
-  manager.setZone("warning", 90);
-  await manager.save();
-
-  const reloaded = createSettingsManager(storage);
-  await reloaded.load();
-  assert.equal(reloaded.getConfig().segments.usageBars, false);
-  assert.equal(reloaded.getConfig().contextZones.warning, 90);
 });
 
 test("footer visibility survives a restart once toggled off", async () => {

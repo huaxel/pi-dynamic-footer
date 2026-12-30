@@ -1,0 +1,13 @@
+{
+  "compilerOptions": {
+    "strict": true,
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "moduleResolution": "bundler",
+    "module": "esnext",
+    "target": "esnext",
+    "skipLibCheck": true,
+    "types": ["node"]
+  },
+  "include": ["index.ts", "observability.ts", "lib/**/*.ts", "tests/**/*.ts"]
+}

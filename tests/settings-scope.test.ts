@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -138,7 +138,7 @@ test("a project file is laid over the global one, and saves go to it", async () 
     await saveScopedSettings({ ...scoped.config, showFullPath: true }, scoped);
     const reread = await loadScopedSettings({ globalStorage, projectDir });
     assert.equal(reread.config.showFullPath, true);
-    assert.equal((await globalStorage.json("settings").load()).showFullPath, false);
+    assert.equal((await globalStorage.json<{ showFullPath?: boolean }>("settings").load()).showFullPath, false);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -220,6 +220,7 @@ test("an unreadable project file leaves the global config in charge", async () =
     assert.equal(scoped.scope, "global");
     assert.equal(scoped.fromProject, false);
     assert.equal(scoped.config.segments.tps, true);
+    assert.deepEqual(readdirSync(projectDir), ["settings.json"]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

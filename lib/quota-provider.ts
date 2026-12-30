@@ -109,10 +109,27 @@ export function setProviderAliasSource(
 }
 
 export function detectProvider(providerId: string): string | null {
-  if (typeof providerId !== "string") return detectSharedProvider(providerId);
+  if (typeof providerId !== "string") return null;
   const id = providerId.trim().toLowerCase();
-  const alias = aliasSource?.()?.[id] ?? PROVIDER_ALIASES[id];
-  return alias ?? detectSharedProvider(providerId);
+  if (!id) return null;
+  const configured = aliasSource?.();
+  const userAlias = configured && Object.hasOwn(configured, id) ? configured[id] : undefined;
+  const builtinAlias = Object.hasOwn(PROVIDER_ALIASES, id) ? PROVIDER_ALIASES[id] : undefined;
+  const alias = typeof userAlias === "string" && userAlias.trim() ? userAlias : builtinAlias;
+  if (alias) return alias;
+  const detected = detectSharedProvider(providerId);
+  return typeof detected === "string" && detected ? detected : null;
+}
+
+/**
+ * Canonical identity for a snapshot's provider label: display labels such as
+ * `Claude` or `opencode-go (Main)` must deduplicate against their plain key.
+ */
+export function quotaProviderKey(provider: string): string {
+  if (typeof provider !== "string") return "unknown";
+  const base = provider.trim().replace(/\s+\([^)]*\)\s*$/, "");
+  if (!base) return "unknown";
+  return detectProvider(base) ?? base.toLowerCase();
 }
 
 export {
@@ -134,7 +151,8 @@ type JsonObject = Record<string, any>;
  * to standard single-account resolution.
  */
 async function fetchOpencodeGoUsage(options: QuotaFetchOptions = {}): Promise<QuotaSnapshot> {
-  const auth = loadAuthJson() as JsonObject;
+  const loaded = loadAuthJson();
+  const auth: JsonObject = loaded && typeof loaded === "object" && !Array.isArray(loaded) ? loaded : {};
 
   // Try multi-account failover config first.
   const failoverAccounts = Array.isArray(auth["opencode-go-failover"]?.accounts)
@@ -151,7 +169,7 @@ async function fetchOpencodeGoUsage(options: QuotaFetchOptions = {}): Promise<Qu
     const fallbackQuota = auth["quota-status"]?.["opencode-go"] ?? {};
     const fallbackWorkspaceId = resolveAuthValue(fallbackQuota.workspaceId) || "";
     const fallbackAuthCookie = resolveAuthValue(fallbackQuota.authCookie) || "";
-    const fetched = await Promise.all(
+    const fetched = await Promise.allSettled(
       failoverAccounts.map(async (acc: JsonObject) => {
         if (!acc || typeof acc !== "object") return null;
         const label = String(acc.label || "?");
@@ -171,7 +189,10 @@ async function fetchOpencodeGoUsage(options: QuotaFetchOptions = {}): Promise<Qu
         return { label, ...usage };
       }),
     );
-    results.push(...fetched.filter((result): result is (typeof results)[number] => result !== null));
+    // One bad account must not hide the readings of the healthy ones.
+    for (const result of fetched) {
+      if (result.status === "fulfilled" && result.value) results.push(result.value);
+    }
 
     if (results.length > 0) {
       // Prefer the account the failover extension is actively using.
@@ -305,8 +326,11 @@ export function authenticatedUsageProviders(auth: Record<string, unknown> = {}):
   const canonical: string[] = [];
   for (const [piProvider, entry] of Object.entries(auth)) {
     // Claude Code owns its login; its Pi auth entry is only a marker.
-    const provider = detectSharedProvider(piProvider);
-    if (!provider || !PROVIDER_FETCHERS[provider]) continue;
+    const rawProvider = detectSharedProvider(piProvider);
+    const provider = typeof rawProvider === "string" && Object.hasOwn(PROVIDER_FETCHERS, rawProvider)
+      ? rawProvider
+      : null;
+    if (!provider) continue;
     if (!hasStoredCredential(entry)) continue;
     if (!canonical.includes(provider)) canonical.push(provider);
   }
@@ -316,7 +340,7 @@ export function authenticatedUsageProviders(auth: Record<string, unknown> = {}):
 function hasStoredCredential(entry: unknown): boolean {
   if (!entry || typeof entry !== "object") return false;
   const block = entry as Record<string, unknown>;
-  for (const field of ["apiKey", "key", "token", "access", "refresh"]) {
+  for (const field of ["apiKey", "api_key", "key", "token", "access", "accessToken", "refresh", "refreshToken"]) {
     const value = block[field];
     if (typeof value === "string" && resolveAuthValue(value)) return true;
   }
@@ -383,6 +407,7 @@ export function resolveExtraUsageProviders(
  * published on its own response headers laid over the polled reading.
  */
 export async function fetchQuota(piProvider: string, options: FooterQuotaFetchOptions = {}): Promise<QuotaSnapshot | null> {
+  if (typeof piProvider !== "string" || !piProvider.trim()) return null;
   const snapshot = await fetchQuotaForProvider(piProvider, options);
   const key = detectProvider(piProvider) ?? piProvider.trim().toLowerCase();
   const merged = mergeProviderHeaderWindows(key, snapshot);

@@ -12,6 +12,7 @@ import type { SettingsConfig, SettingsListItem } from "./types.js";
  * keep the last value they shared, and each list already spans the other's range.
  */
 function zoneValues(current: number, options: string[]): string[] {
+  if (!Number.isFinite(current)) return [...options];
   const value = String(current);
   if (options.includes(value)) return [...options];
   return [...options, value].sort((a, b) => Number(a) - Number(b));
@@ -45,6 +46,13 @@ export function toSettingsListItems(config: SettingsConfig): SettingsListItem[] 
       label: "Full Working Directory Path",
       description: "Show the home-relative full path instead of only the folder name",
       currentValue: config.showFullPath ? "true" : "false",
+      values: ["true", "false"],
+    },
+    {
+      id: "footerEnabled",
+      label: "Show Footer",
+      description: "Install the observability footer when a session starts",
+      currentValue: config.footerEnabled === false ? "false" : "true",
       values: ["true", "false"],
     },
     {

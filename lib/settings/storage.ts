@@ -1,20 +1,10 @@
 import {
-  createFileBackend,
   createMemoryBackend,
   createStorage,
-  getDefaultObservabilityDir,
   type Storage,
 } from "../storage/index.js";
 import { migrateSettings } from "./domain.js";
 import type { SettingsConfig } from "./types.js";
-
-const DEFAULT_DIR = getDefaultObservabilityDir();
-
-export function createSettingsStorage(options?: { dir?: string }): Storage {
-  const dir = options?.dir ?? DEFAULT_DIR;
-  const backend = createFileBackend({ dir });
-  return createStorage(backend);
-}
 
 export function createMemorySettingsStorage(): Storage {
   const backend = createMemoryBackend();

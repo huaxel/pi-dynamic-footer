@@ -27,3 +27,22 @@ test("quota report distinguishes no providers from a provider reporting no windo
   assert.match(formatQuotaReport(null, []), /^No subscription quota readings/);
   assert.match(formatQuotaReport(null, [{ provider: "Codex", windows: [], fetchedAt: 0 }]), /No quota windows reported/);
 });
+
+test("quota report deduplicates provider display labels by canonical identity", () => {
+  const report = formatQuotaReport(
+    {
+      provider: "opencode-go (Main)",
+      windows: [{ label: "5h", usedPercent: 10 }],
+      fetchedAt: 1,
+    },
+    [
+      {
+        provider: "opencode-go (Backup)",
+        windows: [{ label: "5h", usedPercent: 90 }],
+        fetchedAt: 1,
+      },
+    ],
+  );
+  assert.match(report, /Main/);
+  assert.doesNotMatch(report, /Backup/);
+});

@@ -1,5 +1,5 @@
 import { paceOf } from "@juanbenjumea/pi-provider-usage-fetcher";
-import type { QuotaSnapshot } from "./quota-provider.ts";
+import { quotaProviderKey, type QuotaSnapshot } from "./quota-provider.ts";
 
 export function formatQuotaReport(
   active: QuotaSnapshot | null,
@@ -10,7 +10,7 @@ export function formatQuotaReport(
   const seen = new Set<string>();
   for (const snapshot of [active, ...extras]) {
     if (!snapshot) continue;
-    const id = snapshot.provider.toLowerCase();
+    const id = quotaProviderKey(snapshot.provider);
     if (seen.has(id)) continue;
     seen.add(id);
     const sources = [snapshot.source, snapshot.includesHeaderWindows ? "response headers" : undefined].filter(Boolean);
@@ -20,11 +20,16 @@ export function formatQuotaReport(
     if (!snapshot.error && snapshot.windows.length === 0) lines.push("  No quota windows reported.");
     for (const window of snapshot.windows) {
       const reset = window.resetsAt ?? window.resetsIn ?? window.resetDescription;
-      const pace = paceOf(window, now);
+      const percent = Number.isFinite(window.usedPercent)
+        ? Math.round(Math.max(0, Math.min(100, window.usedPercent)))
+        : 0;
+      const pace = Number.isFinite(window.usedPercent) ? paceOf(window, now) : null;
       const paceText = pace && ({ spare: "ahead of budget", on_track: "on track", fast: "above pace" })[pace.kind];
       const eta = pace?.runsOutInMs;
-      const runout = eta === undefined ? "" : `; projected to run out in ${Math.max(1, Math.ceil(eta / 60_000))}m`;
-      lines.push(`  ${window.label}: ${Math.round(window.usedPercent)}% used${reset ? `; resets ${reset}` : ""}${paceText ? `; ${paceText}${runout}` : ""}`);
+      const runout = eta === undefined || !Number.isFinite(eta)
+        ? ""
+        : `; projected to run out in ${Math.max(1, Math.ceil(eta / 60_000))}m`;
+      lines.push(`  ${window.label}: ${percent}% used${reset ? `; resets ${reset}` : ""}${paceText ? `; ${paceText}${runout}` : ""}`);
     }
     if (snapshot.credits?.unlimited) lines.push("  Credits: unlimited");
     else if (snapshot.credits?.balance !== undefined) lines.push(`  Credit balance: ${snapshot.credits.balance}`);

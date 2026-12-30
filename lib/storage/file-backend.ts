@@ -1,4 +1,5 @@
-import { appendFile, chmod, mkdir, readFile, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { chmod, mkdir, readFile, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { RawBackend } from "./types.js";
 
@@ -18,8 +19,14 @@ export function createFileBackend(options: FileBackendOptions): RawBackend {
     if (ensured) return;
     await mkdir(dir, { recursive: true, mode: 0o700 });
     // Keep session metadata private on shared machines, including when the
-    // directory pre-dates this extension.
-    await chmod(dir, 0o700);
+    // directory pre-dates this extension. A directory we can write but not
+    // chmod (a mounted volume) is still usable.
+    try {
+      await chmod(dir, 0o700);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== "EPERM" && code !== "EACCES") throw error;
+    }
     ensured = true;
   }
 
@@ -47,7 +54,14 @@ export function createFileBackend(options: FileBackendOptions): RawBackend {
           const heartbeatPath = join(lockPath, "owner");
           const heartbeatStat = await stat(heartbeatPath).catch(() => stat(lockPath));
           const age = Date.now() - heartbeatStat.mtimeMs;
-          if (age > LOCK_TIMEOUT_MS) await rm(lockPath, { recursive: true, force: true });
+          if (age > LOCK_TIMEOUT_MS) {
+            // Re-check immediately before removing: another waiter may have
+            // already replaced the stale lock with a fresh one.
+            const current = await stat(heartbeatPath).catch(() => stat(lockPath));
+            if (Date.now() - current.mtimeMs > LOCK_TIMEOUT_MS) {
+              await rm(lockPath, { recursive: true, force: true });
+            }
+          }
         } catch {
           // The lock may have been released between stat and cleanup.
         }
@@ -60,6 +74,7 @@ export function createFileBackend(options: FileBackendOptions): RawBackend {
     const heartbeat = setInterval(() => {
       void utimes(ownerPath, new Date(), new Date()).catch(() => undefined);
     }, LOCK_HEARTBEAT_MS);
+    heartbeat.unref?.();
     try {
       return await operation();
     } finally {
@@ -98,6 +113,9 @@ export function createFileBackend(options: FileBackendOptions): RawBackend {
    */
   async function readText(name: string): Promise<string | undefined> {
     try {
+      // Wait for queued in-process mutations so a read after an un-awaited
+      // write observes the write, matching the memory backend.
+      await mutationQueue;
       return await readFile(pathFor(name), "utf8");
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
@@ -112,53 +130,12 @@ export function createFileBackend(options: FileBackendOptions): RawBackend {
       return queueMutation(name, async () => {
         await ensureDir();
         const target = pathFor(name);
-        const temp = `${target}.tmp`;
+        const temp = `${target}.${process.pid}.${randomUUID()}.tmp`;
         await writeFile(temp, content, { encoding: "utf8", mode: 0o600 });
         await rename(temp, target);
         await chmod(target, 0o600);
       });
     },
 
-    append(name, line) {
-      return queueMutation(name, async () => {
-        await ensureDir();
-        const target = pathFor(name);
-        await appendFile(target, `${line}\n`, { encoding: "utf8", mode: 0o600 });
-        await chmod(target, 0o600);
-      });
-    },
-
-    async readLines(name, options) {
-      const text = await readText(name);
-      if (!text) return [];
-      const lines = text.split("\n").filter((l) => l.trim());
-      if (options?.last !== undefined && options.last > 0) {
-        return lines.slice(-options.last);
-      }
-      return lines;
-    },
-
-    trimLines(name, keepLast) {
-      return queueMutation(name, async () => {
-        await ensureDir();
-        const target = pathFor(name);
-        const writeContent = async (content: string) => {
-          const temp = `${target}.tmp`;
-          await writeFile(temp, content, { encoding: "utf8", mode: 0o600 });
-          await rename(temp, target);
-          await chmod(target, 0o600);
-        };
-        if (keepLast <= 0) {
-          await writeContent("");
-          return;
-        }
-        const text = await readText(name);
-        if (!text) return;
-        const lines = text.split("\n").filter((line) => line.trim());
-        if (lines.length <= keepLast) return;
-        const kept = lines.slice(-keepLast);
-        await writeContent(kept.map((line) => `${line}\n`).join(""));
-      });
-    },
   };
 }

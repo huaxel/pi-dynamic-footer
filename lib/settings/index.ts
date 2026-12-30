@@ -27,13 +27,10 @@ export {
 export { toSettingsListItems } from "./tui.js";
 
 export {
-  createSettingsStorage,
   createMemorySettingsStorage,
   loadSettings,
   saveSettings,
 } from "./storage.js";
-
-export { createSettingsManager, type SettingsManager } from "./manager.js";
 
 export {
   envOverrides,

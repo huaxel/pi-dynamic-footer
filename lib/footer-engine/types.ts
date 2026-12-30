@@ -50,8 +50,3 @@ export interface SegmentRenderer {
 export interface LayoutAssembler {
   (segments: Record<string, string>, width: number, theme: PiTheme): string[];
 }
-
-export interface FooterEngineOptions {
-  segments?: Partial<Record<SegmentKey, SegmentRenderer>>;
-  layout?: LayoutAssembler;
-}

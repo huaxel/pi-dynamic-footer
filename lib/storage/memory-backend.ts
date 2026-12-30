@@ -12,6 +12,7 @@ export function createMemoryBackend(initial?: Map<string, string>): RawBackend {
 
   return {
     async read(name) {
+      await mutationQueue;
       return store.get(name);
     },
 
@@ -21,36 +22,5 @@ export function createMemoryBackend(initial?: Map<string, string>): RawBackend {
       });
     },
 
-    append(name, line) {
-      return queueMutation(async () => {
-        const existing = store.get(name) ?? "";
-        store.set(name, `${existing}${line}\n`);
-      });
-    },
-
-    async readLines(name, options) {
-      const text = store.get(name);
-      if (!text) return [];
-      const lines = text.split("\n").filter((l) => l.trim());
-      if (options?.last !== undefined && options.last > 0) {
-        return lines.slice(-options.last);
-      }
-      return lines;
-    },
-
-    trimLines(name, keepLast) {
-      return queueMutation(async () => {
-        if (keepLast <= 0) {
-          store.set(name, "");
-          return;
-        }
-        const text = store.get(name);
-        if (!text) return;
-        const lines = text.split("\n").filter((line) => line.trim());
-        if (lines.length <= keepLast) return;
-        const kept = lines.slice(-keepLast);
-        store.set(name, kept.map((line) => `${line}\n`).join(""));
-      });
-    },
   };
 }

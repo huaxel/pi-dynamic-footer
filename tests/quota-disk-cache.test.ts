@@ -72,6 +72,26 @@ test("a fresh snapshot round-trips through the shared cache", async () => {
   }
 });
 
+test("concurrent writes leave one valid snapshot and no temp files", async () => {
+  const dir = makeTempDir();
+  try {
+    await withCacheDir(dir, async () => {
+      await Promise.all(
+        Array.from({ length: 20 }, (_, index) =>
+          writeCachedQuota("claude", {
+            ...snapshot(),
+            windows: [{ label: "Session", usedPercent: index, resetsIn: "1h" }],
+          })),
+      );
+      const cached = await readCachedQuota("claude");
+      assert.equal(cached?.windows.length, 1);
+      assert.deepEqual(readdirSync(dir), ["quota-claude.json"]);
+    });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("an expired entry is a miss", async () => {
   const dir = makeTempDir();
   try {

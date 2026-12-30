@@ -25,8 +25,8 @@ export interface OpencodeGoQuotaState {
 
 export function readOpencodeGoQuotaState(): OpencodeGoQuotaState {
   const g = globals();
-  const activeLabel = typeof g.__opencode_go_active_label === "string"
-    ? g.__opencode_go_active_label
+  const activeLabel = typeof g.__opencode_go_active_label === "string" && g.__opencode_go_active_label.trim()
+    ? g.__opencode_go_active_label.trim()
     : undefined;
   const earliestReset = typeof g.__opencode_go_earliest_reset === "number" &&
       Number.isFinite(g.__opencode_go_earliest_reset)

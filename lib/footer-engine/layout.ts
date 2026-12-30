@@ -41,9 +41,10 @@ function assembleLine(
   sep: string,
   width: number,
 ): string {
-  const rankOf = (key: string) => spec.find((s) => s.key === key)!.rank;
+  if (!Number.isFinite(width) || width <= 0) return "";
+  const rankOf = (key: string) => spec.find((s) => s.key === key)?.rank ?? 0;
   const parts: LinePart[] = spec
-    .filter((s) => segments[s.key])
+    .filter((s) => typeof segments[s.key] === "string" && segments[s.key]!.length > 0)
     .map((s) => ({ key: s.key, text: segments[s.key]! }));
   if (parts.length === 0) return "";
   const join = (list: LinePart[]) => list.map((p) => p.text).join(sep);
@@ -80,6 +81,7 @@ export const defaultAssembler: LayoutAssembler = (segments, width, theme) => {
   const sep = " " + theme.fg("dim", "▸") + " ";
 
   function padLine(text: string): string {
+    if (!Number.isFinite(width) || width <= 0) return "";
     const w = visibleWidth(text);
     if (w < width) return text + " ".repeat(width - w);
     return text;

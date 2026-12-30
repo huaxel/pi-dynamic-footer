@@ -78,8 +78,13 @@ export function matchModels(
   query: string,
   excludeProviders: readonly string[] = [],
 ): SwitchModel[] {
-  const needle = query.trim().toLowerCase();
-  const excluded = new Set(excludeProviders.map((value) => value.trim().toLowerCase()));
+  const needle = (typeof query === "string" ? query : "").trim().toLowerCase();
+  const excluded = new Set(
+    excludeProviders
+      .filter((value): value is string => typeof value === "string")
+      .map((value) => value.trim().toLowerCase())
+      .filter(Boolean),
+  );
   return models.filter((model) => {
     if (excluded.has(model.provider.toLowerCase())) return false;
     if (!needle) return true;
@@ -104,7 +109,7 @@ export function rankModels(
   const failed = new Map<string, string>();
 
   for (const model of models) {
-    const budget = budgets[model.provider];
+    const budget = Object.hasOwn(budgets, model.provider) ? budgets[model.provider] : undefined;
     if (budget?.error) {
       if (!failed.has(model.provider)) failed.set(model.provider, budget.error);
       continue;
@@ -149,11 +154,12 @@ export function formatRemaining(scored: ScoredModel): string {
  * was left out is stated rather than hidden.
  */
 export function formatRanking(ranking: Ranking, limit = 8): string[] {
+  const safeLimit = Number.isFinite(limit) ? Math.max(0, Math.floor(limit)) : 0;
   const lines = ranking.ranked
-    .slice(0, limit)
+    .slice(0, safeLimit)
     .map((scored, index) => `${index + 1}. ${modelKey(scored.model)} — ${formatRemaining(scored)}`);
-  if (ranking.ranked.length > limit) {
-    lines.push(`… ${ranking.ranked.length - limit} more`);
+  if (ranking.ranked.length > safeLimit) {
+    lines.push(`… ${ranking.ranked.length - safeLimit} more`);
   }
   if (ranking.failed.length > 0) {
     lines.push(
@@ -185,7 +191,8 @@ export function parseSwitchArgs(raw: string | undefined): SwitchArgs {
   const excludeProviders: string[] = [];
   let dryRun = false;
 
-  for (const token of (raw ?? "").trim().split(/\s+/).filter(Boolean)) {
+  const text = typeof raw === "string" ? raw : "";
+  for (const token of text.trim().split(/\s+/).filter(Boolean)) {
     if (token === "--dry-run") {
       dryRun = true;
       continue;

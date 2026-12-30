@@ -59,7 +59,9 @@ import { renderFooter, type FooterInput } from "./lib/footer-engine/index.js";
 import { createFileStorage, getDefaultObservabilityDir, type Storage } from "./lib/storage/index.js";
 import {
   autoUsageProviders,
+  detectProvider,
   fetchQuota,
+  quotaProviderKey,
   resolveCodexSource,
   resolveUsageSource,
   type FooterQuotaFetchOptions,
@@ -71,10 +73,14 @@ import {
   type QuotaSnapshot,
 } from "./lib/quota-provider.ts";
 import { registerOpencodeGoRefresh } from "./lib/opencode-go-integration.ts";
-import { createQuotaPoller, QUOTA_POLL_INTERVAL_MS } from "./lib/quota-poll.ts";
+import { createQuotaPoller, isTransientQuotaError, QUOTA_POLL_INTERVAL_MS } from "./lib/quota-poll.ts";
 import { formatQuotaReport } from "./lib/quota-report.ts";
 import { setQuotaCacheDir } from "./lib/quota-cache.ts";
-import { recordProviderResponseHeaders } from "./lib/provider-headers.ts";
+import {
+  mergeProviderHeaderWindows,
+  providerHeaderSample,
+  recordProviderResponseHeaders,
+} from "./lib/provider-headers.ts";
 import {
   formatRanking,
   formatRemaining,
@@ -102,10 +108,11 @@ function logProviderHeaders(status: number, headers: Record<string, string> | un
       .filter((name) => /ratelimit|rate-limit|retry-after|quota/i.test(name))
       .sort();
     const dir = getDefaultObservabilityDir();
-    mkdirSync(dir, { recursive: true });
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
     appendFileSync(
       join(dir, "provider-headers.log"),
       `${new Date().toISOString()}\t${status}\t${names.join(",") || "(none)"}\n`,
+      { mode: 0o600 },
     );
   } catch {
     // Diagnostics are best-effort.
@@ -211,7 +218,10 @@ export default function (pi: ExtensionAPI) {
     const source = resolveUsageSource();
     const codexSource = resolveCodexSource();
     const credential = options.apiKey && createHash("sha256").update(options.apiKey).digest("hex");
-    const key = JSON.stringify([provider, source, codexSource, !!options.explicit, credential]);
+    // Poller keys use the canonical provider so aliases share one in-flight
+    // request and one backoff bucket ("anthropic" and "claude" are one meter).
+    const canonical = quotaProviderKey(provider);
+    const key = JSON.stringify([canonical, source, codexSource, !!options.explicit, credential]);
     return pollQuota(key, () => fetchQuota(provider, { ...options, source, codexSource }));
   }
 
@@ -276,13 +286,34 @@ export default function (pi: ExtensionAPI) {
     return Boolean(configured) && configured !== "auto" && configured !== "all";
   }
 
+  /** The registry credential for providers that require one to be passed in. */
+  async function providerApiKey(ctx: ExtensionContext, provider: string): Promise<string | undefined> {
+    if (provider !== "umans" && provider !== "openference") return undefined;
+    try {
+      const registry = (ctx as ExtensionContext & { modelRegistry?: ModelRegistryLike }).modelRegistry;
+      const resolved = await registry?.getApiKeyForProvider?.(provider);
+      const key = typeof resolved === "string" ? resolved.trim() : "";
+      return key || undefined;
+    } catch {
+      // The fetcher will fall back to environment/auth.json credentials.
+      return undefined;
+    }
+  }
+
   /** A malformed or missing auth store must not break the footer refresh. */
   function readAuthStore(): Record<string, unknown> {
     try {
-      return loadAuthJson();
+      const loaded = loadAuthJson();
+      return loaded && typeof loaded === "object" && !Array.isArray(loaded)
+        ? loaded as Record<string, unknown>
+        : {};
     } catch {
       return {};
     }
+  }
+
+  function extraKey(provider: string): string {
+    return quotaProviderKey(provider);
   }
 
   /**
@@ -306,18 +337,21 @@ export default function (pi: ExtensionAPI) {
         // Unknown or unmetered provider. Silence is only correct when the user
         // did not name it; otherwise it would hide a typo.
         if (!explicit) return;
+        const reason = result.status === "rejected" ? safeError(result.reason) : "unknown provider";
         snapshot = {
           provider: key,
           windows: [],
-          error: "unknown provider",
+          error: reason,
           fetchedAt: Date.now(),
         };
       } else if (!snapshot.error) {
-        lastGoodExtras.set(snapshot.provider, snapshot);
+        lastGoodExtras.set(extraKey(snapshot.provider), snapshot);
+      } else if (isTransientQuotaError(snapshot.error)) {
+        // A transient refresh failure should not make a bar that was there a
+        // moment ago disappear; a permanent one (401/403) must be shown.
+        snapshot = lastGoodExtras.get(extraKey(snapshot.provider)) ?? snapshot;
       } else {
-        // A refresh that fails should not make a bar that was there a moment
-        // ago disappear: hold the last good reading until a newer one lands.
-        snapshot = lastGoodExtras.get(snapshot.provider) ?? snapshot;
+        lastGoodExtras.delete(extraKey(snapshot.provider));
       }
       snapshots.push(snapshot);
     });
@@ -328,37 +362,28 @@ export default function (pi: ExtensionAPI) {
     ctx: ExtensionContext,
     options: { force?: boolean } = {},
   ): Promise<void> {
-    const provider = ctx.model?.provider;
+    const provider = ctx.model?.provider?.trim() || null;
     const force = options.force === true;
     const epoch = ++quotaEpoch;
 
     if (!provider) {
       // No active model means no active-provider bar, but explicitly configured
       // extras are still worth fetching.
-      state.quotaUsage = null;
+      if (epoch === quotaEpoch) state.quotaUsage = null;
       const extras = extraUsageProviders(null);
       if (extras.length === 0) {
-        state.extraQuotaUsage = [];
+        if (epoch === quotaEpoch) state.extraQuotaUsage = [];
       } else {
         const settled = await Promise.allSettled(
           extras.map((key) => readQuota(key, { force, explicit: extrasRequestedExplicitly() })),
         );
         if (epoch === quotaEpoch) applyExtraResults(extras, settled);
       }
-      requestFooterRender();
+      if (epoch === quotaEpoch) requestFooterRender();
       return;
     }
 
-    let apiKey: string | undefined;
-    if (provider === "umans" || provider === "openference") {
-      try {
-        const registry = (ctx as ExtensionContext & { modelRegistry?: ModelRegistryLike }).modelRegistry;
-        const resolved = await registry?.getApiKeyForProvider?.(provider);
-        if (typeof resolved === "string") apiKey = resolved;
-      } catch {
-        // The fetcher will fall back to environment/auth.json credentials.
-      }
-    }
+    const apiKey = await providerApiKey(ctx, provider);
 
     const extras = extraUsageProviders(provider);
     // An explicit list is a request, so CodexBar is asked even for providers it
@@ -383,8 +408,10 @@ export default function (pi: ExtensionAPI) {
     }
 
     const settled = await extraResults;
-    if (epoch === quotaEpoch) applyExtraResults(extras, settled);
-    requestFooterRender();
+    if (epoch === quotaEpoch) {
+      applyExtraResults(extras, settled);
+      requestFooterRender();
+    }
   }
 
   /* ─── Lifecycle ─── */
@@ -437,6 +464,7 @@ export default function (pi: ExtensionAPI) {
     }
     state.quotaUsage = null;
     state.extraQuotaUsage = [];
+    lastGoodExtras.clear();
     state.footerEnabled = state.settings.footerEnabled !== false;
 
     if (state.footerEnabled && ctx.mode === "tui") {
@@ -472,19 +500,61 @@ export default function (pi: ExtensionAPI) {
   });
 
   pi.on("before_provider_request", async (event, ctx) => {
+    const previousTier = state.serviceTier;
+    const previousFast = state.fastModeEnabled;
     state.serviceTier = getServiceTierFromPayload(event.payload);
     state.fastModeEnabled = isFastServiceTier(state.serviceTier);
     state.fastModeSupported = supportsFastMode(ctx) || state.fastModeEnabled;
+    if (state.serviceTier !== previousTier || state.fastModeEnabled !== previousFast) {
+      requestFooterRender();
+    }
   });
 
-  pi.on("after_provider_response", async (event) => {
+  pi.on("after_provider_response", async (event, ctx) => {
     // Providers that publish subscription quota on their own responses answer
     // "how much is left" with no polling endpoint involved. Anthropic is the
     // one that does this today, on claude.ai logins only.
+    const previousSample = providerHeaderSample("claude");
     recordProviderResponseHeaders(event.status, event.headers);
     if (process.env.PI_OBS_PROVIDER_HEADERS === "1") {
       logProviderHeaders(event.status, event.headers);
     }
+    const sample = providerHeaderSample("claude");
+    if (!sample || sample === previousSample) return;
+
+    const applySample = (snapshot: QuotaSnapshot): QuotaSnapshot => {
+      const merged = mergeProviderHeaderWindows("claude", snapshot) ?? snapshot;
+      return merged === snapshot ? snapshot : { ...merged, includesHeaderWindows: true };
+    };
+
+    let updated = false;
+    const activeProvider = ctx?.model?.provider;
+    const activeKey = activeProvider ? detectProvider(activeProvider) : null;
+    if (activeKey === "claude") {
+      state.quotaUsage = state.quotaUsage
+        ? applySample(state.quotaUsage)
+        : {
+            provider: "Claude",
+            windows: sample.windows,
+            fetchedAt: sample.observedAt,
+            includesHeaderWindows: true,
+          };
+      updated = true;
+    }
+
+    let extrasChanged = false;
+    const extras = state.extraQuotaUsage.map((snapshot) => {
+      if (detectProvider(snapshot.provider) !== "claude") return snapshot;
+      const next = applySample(snapshot);
+      if (next !== snapshot) extrasChanged = true;
+      return next;
+    });
+    if (extrasChanged) {
+      state.extraQuotaUsage = extras;
+      updated = true;
+    }
+
+    if (updated) requestFooterRender();
   });
 
   pi.on("message_update", async (event, _ctx) => {
@@ -581,13 +651,15 @@ export default function (pi: ExtensionAPI) {
     let cacheWrite = 0;
     let totalTokens = 0;
 
+    const addUsage = (value: number | undefined): number =>
+      typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0;
     for (const message of event.messages) {
       if (message.role !== "assistant") continue;
-      input += message.usage?.input ?? 0;
-      output += message.usage?.output ?? 0;
-      cacheRead += message.usage?.cacheRead ?? 0;
-      cacheWrite += message.usage?.cacheWrite ?? 0;
-      totalTokens += message.usage?.totalTokens ?? 0;
+      input += addUsage(message.usage?.input);
+      output += addUsage(message.usage?.output);
+      cacheRead += addUsage(message.usage?.cacheRead);
+      cacheWrite += addUsage(message.usage?.cacheWrite);
+      totalTokens += addUsage(message.usage?.totalTokens);
     }
 
     if (output <= 0) return;
@@ -823,7 +895,18 @@ export default function (pi: ExtensionAPI) {
       return;
     }
 
-    const models: SwitchModel[] = registry.getAvailable().map((model) => ({
+    let available: RegistryModelLike[];
+    try {
+      available = registry.getAvailable();
+    } catch (error) {
+      ctx.ui.notify(`Could not list models: ${safeError(error)}`, "error");
+      return;
+    }
+    if (!Array.isArray(available)) {
+      ctx.ui.notify("The model registry returned no model list", "error");
+      return;
+    }
+    const models: SwitchModel[] = available.map((model) => ({
       provider: model.provider,
       id: model.id,
       cost: model.cost,
@@ -836,11 +919,12 @@ export default function (pi: ExtensionAPI) {
     }
 
     const providers = [...new Set(candidates.map((model) => model.provider))];
-    const budgets: Record<string, ProviderBudget> = {};
+    const budgets: Record<string, ProviderBudget> = Object.create(null);
     await Promise.all(
       providers.map(async (provider) => {
         try {
-          const snapshot = await fetchQuota(provider, {});
+          const apiKey = await providerApiKey(ctx, provider);
+          const snapshot = await readQuota(provider, { apiKey });
           if (!snapshot) {
             budgets[provider] = {};
             return;
@@ -849,9 +933,14 @@ export default function (pi: ExtensionAPI) {
             budgets[provider] = { error: snapshot.error };
             return;
           }
+          const windows = snapshot.windows.filter((window) => Number.isFinite(window.usedPercent));
+          if (windows.length === 0) {
+            budgets[provider] = {};
+            return;
+          }
           // The tightest window is the one that would stop the session.
           budgets[provider] = {
-            usedPercent: snapshot.windows.reduce((worst, window) => Math.max(worst, window.usedPercent), 0),
+            usedPercent: windows.reduce((worst, window) => Math.max(worst, window.usedPercent), 0),
           };
         } catch (error) {
           budgets[provider] = { error: safeError(error) };
@@ -895,6 +984,7 @@ export default function (pi: ExtensionAPI) {
       // Persist before reporting: the toggle already happened, so a failed save
       // must not look like the command did nothing.
       state.settings = { ...state.settings, footerEnabled: state.footerEnabled };
+      settingsScope.config = state.settings;
       try {
         await saveScopedSettings(state.settings, settingsScope);
       } catch {
@@ -915,6 +1005,7 @@ export default function (pi: ExtensionAPI) {
         ...state.settings,
         showFullPath: state.settings.showFullPath !== true,
       };
+      settingsScope.config = state.settings;
       try {
         await saveScopedSettings(state.settings, settingsScope);
       } catch {
@@ -964,6 +1055,7 @@ export default function (pi: ExtensionAPI) {
               const result = updateSetting(config, id, newValue);
               config = result.config;
               state.settings = config;
+              settingsScope.config = config;
 
               for (const u of result.derivedUpdates) {
                 settingsList?.updateValue(u.id, u.value);
@@ -1013,10 +1105,10 @@ export default function (pi: ExtensionAPI) {
   });
 
   pi.registerCommand("footer", {
-    description: "Footer actions: menu, toggle, path, settings",
+    description: "Footer actions: menu, toggle, path, settings, switch",
     getArgumentCompletions: (prefix) => {
       const value = prefix.trim().toLowerCase();
-      const options = ["menu", "toggle", "path", "settings"];
+      const options = ["menu", "toggle", "path", "settings", "switch"];
       return options
         .filter((option) => option.startsWith(value))
         .map((option) => ({ value: option, label: option }));
