@@ -28,6 +28,7 @@ script. Variants were measured interleaved in one shell session by swapping only
 - `round1`: skip `truncateToWidth` when the quota line already fits
 - `round2`: track part widths in `assembleLine` and reuse them in `defaultAssembler`
 - `round3`: cache ANSI-aware widths of stable segment strings in a bounded map
+- `round4`: precompute renderer entries and skip empty segment writes
 
 ## Results
 
@@ -37,8 +38,9 @@ script. Variants were measured interleaved in one shell session by swapping only
 | 1 | `usageBars` line already fit width, yet `defaultAssembler` always called `truncateToWidth`, which dominated the profile (4,562 samples). Skip truncation when `visibleWidth(line3) <= width`. | wall median ~21.5k -> ~167k ops/s (~7.8x); CPU interleaved ~13.4k -> ~64.3k ops/s | wall spread ~22%; CPU spread high under host load | typecheck green; footer tests green | **Keep** |
 | 2 | `assembleLine` rescanned full joined lines with `visibleWidth` on every drop and `defaultAssembler` rescanned assembled lines for padding/filtering. Precompute each part width, track line width incrementally, return width with the assembled line, and reuse it for padding. | wall median ~167k -> ~192k ops/s (~1.15x, ~8.9x baseline); CPU interleaved ~64.3k -> ~107.6k ops/s (~1.7x) | wall spread ~11-47%; CPU spread high; direction consistent in both interleaved cycles | typecheck green; 205 non-drifted tests green; footer/observability/hardening tests green | **Keep** |
 | 3 | Most footer segments are unchanged between ticks, yet each render rescans the same ANSI strings with `visibleWidth`. Add a bounded 512-entry cache for segment/separator widths. | wall median ~112k -> ~129k ops/s (~1.15x, ~6x baseline in this run); CPU interleaved ~108.5k -> ~128.9k ops/s (~1.19x) | wall spread ~20-25%; CPU spread ~32-44%; direction consistent in both interleaved cycles | typecheck green; 77 targeted tests green; full suite 215 green after test adaptation commit | **Keep** |
+| 4 | `renderFooter` rebuilt `Object.entries(builtinRenderers)` every call and wrote empty strings for disabled segments. Precompute entries and skip empty writes. | CPU interleaved round3 ~248k -> round4 ~230k ops/s (cycle 1 regressed 274k -> 207k; cycle 2 improved 222k -> 253k); wall cycle 1 regressed, cycle 2 improved | spread 36-100%, result inside noise floor and inconsistent | typecheck green; 77 targeted tests green | **Revert** |
 
-CPU interleaved medians: `head` ~13.4k ops/s, `round1` ~64.3k ops/s, `round2` ~107.6k ops/s, `round3` ~128.9k ops/s.
+CPU interleaved medians: `head` ~13.4k ops/s, `round1` ~64.3k ops/s, `round2` ~107.6k ops/s, `round3` ~128.9k ops/s. Round 4 was inside the noise floor and reverted.
 The final target (2x baseline) is exceeded by a wide margin.
 
 ## Guardrail note
