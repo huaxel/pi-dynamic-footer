@@ -40,6 +40,27 @@ function registerHost(setModel: () => Promise<boolean> = async () => true) {
   return commands;
 }
 
+test("/footer toggle and path explain that interactive mode is required", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "footer-non-tui-"));
+  try {
+    await withEnv({ PI_CODING_AGENT_DIR: dir }, async () => {
+      const notices: string[] = [];
+      const commands = registerHost();
+      const footer = commands.get("footer")!;
+      const ctx = {
+        mode: "print",
+        ui: { notify: (message: string) => notices.push(message) },
+      };
+      await footer.handler("toggle", ctx as never);
+      await footer.handler("path", ctx as never);
+      assert.match(notices[0] ?? "", /Footer toggle requires interactive mode/);
+      assert.match(notices[1] ?? "", /Footer path toggle requires interactive mode/);
+    });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("/footer advertises switch and treats a windowless provider as unmetered", async () => {
   const dir = mkdtempSync(join(tmpdir(), "footer-switch-"));
   writeFileSync(join(dir, "auth.json"), JSON.stringify({ anthropic: { access: "test-token" } }));
