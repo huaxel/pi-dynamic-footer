@@ -34,6 +34,23 @@ interface AssembledLine {
   width: number;
 }
 
+const WIDTH_CACHE_LIMIT = 512;
+const widthCache = new Map<string, number>();
+
+/**
+ * Footer segments are mostly stable between ticks; cache their ANSI-aware
+ * widths so repeated renders do not rescan the same styled strings.
+ */
+function cachedVisibleWidth(text: string): number {
+  if (text.length > 512) return visibleWidth(text);
+  const cached = widthCache.get(text);
+  if (cached !== undefined) return cached;
+  const width = visibleWidth(text);
+  if (widthCache.size >= WIDTH_CACHE_LIMIT) widthCache.clear();
+  widthCache.set(text, width);
+  return width;
+}
+
 /**
  * Join a line's segments in display order, guaranteeing the result fits
  * `width`. When it overflows, the least important segments (rank > 0, lowest
@@ -53,10 +70,10 @@ function assembleLine(
     .filter((s) => typeof segments[s.key] === "string" && segments[s.key]!.length > 0)
     .map((s) => {
       const text = segments[s.key]!;
-      return { key: s.key, text, width: visibleWidth(text) };
+      return { key: s.key, text, width: cachedVisibleWidth(text) };
     });
   if (parts.length === 0) return { text: "", width: 0 };
-  const sepWidth = visibleWidth(sep);
+  const sepWidth = cachedVisibleWidth(sep);
   const join = (list: LinePart[]) => list.map((p) => p.text).join(sep);
   const widthOf = (list: LinePart[]) =>
     list.reduce((sum, part) => sum + part.width, 0) + sepWidth * Math.max(0, list.length - 1);
@@ -88,11 +105,11 @@ function assembleLine(
     const budget = width - gauge.width - sepWidth;
     if (budget > 0) {
       const text = truncateToWidth(model.text, budget) + sep + gauge.text;
-      return { text, width: visibleWidth(text) };
+      return { text, width: cachedVisibleWidth(text) };
     }
   }
   const text = truncateToWidth(line, width);
-  return { text, width: visibleWidth(text) };
+  return { text, width: cachedVisibleWidth(text) };
 }
 
 export const defaultAssembler: LayoutAssembler = (segments, width, theme) => {
@@ -110,7 +127,7 @@ export const defaultAssembler: LayoutAssembler = (segments, width, theme) => {
   const line2 = assembleLine(segments, ACCOUNTING_SPEC, sep, width);
   // Line 3 — quota bars only (separate line so it doesn't crowd accounting)
   const line3 = segments["usageBars"] || "";
-  const line3Width = visibleWidth(line3);
+  const line3Width = cachedVisibleWidth(line3);
 
   const lines = [line1, line2]
     // Filter before padding: an empty segment list would otherwise be padded
