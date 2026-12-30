@@ -175,7 +175,7 @@ test("resolveCursorCookieHeader prefers quota-sessions.json", async () => {
     JSON.stringify({ cursor: { cookie: "WorkosCursorSessionToken=from-auth" } }),
     "utf-8",
   );
-  assert.equal(resolveCursorCookieHeader(), "WorkosCursorSessionToken=from-sessions");
+  assert.equal(await resolveCursorCookieHeader(), "WorkosCursorSessionToken=from-sessions");
 });
 
 test("resolveCursorCookieHeader falls back to auth.json cookie", async () => {
@@ -185,7 +185,7 @@ test("resolveCursorCookieHeader falls back to auth.json cookie", async () => {
     JSON.stringify({ cursor: { cookie: "WorkosCursorSessionToken=test" } }),
     "utf-8",
   );
-  assert.equal(resolveCursorCookieHeader(), "WorkosCursorSessionToken=test");
+  assert.equal(await resolveCursorCookieHeader(), "WorkosCursorSessionToken=test");
 });
 
 test("fetchQuota cursor parses usage-summary response", async () => {

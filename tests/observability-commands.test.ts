@@ -113,7 +113,7 @@ test("/usage surfaces a permanent extra-provider failure instead of stale quota"
         fail = true;
         await usage.handler("", ctx as never);
         const after = reports.at(-1) ?? "";
-        assert.match(after, /Reading unavailable: HTTP 401/);
+        assert.match(after, /Reading unavailable: auth-expired/);
         assert.match(after, /Claude/);
       },
     );
