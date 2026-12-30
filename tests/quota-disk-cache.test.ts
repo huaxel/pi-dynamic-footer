@@ -17,7 +17,7 @@ import { fetchQuota } from "../lib/quota-provider.ts";
 
 const CLI_ONLY_PAYLOAD = JSON.stringify([
   {
-    provider: "antigravity",
+    provider: "openrouter",
     rateWindowLabels: { primary: "Session", secondary: "Weekly" },
     usage: {
       primary: { usedPercent: 9, windowMinutes: 300, resetsAt: null, resetDescription: "in an hour" },
@@ -183,15 +183,15 @@ test("fetchQuota serves a second call from disk once the CLI is gone", async () 
 
     await withCacheDir(cacheDir, async () => {
       // First session: a real reading, written back for the next one.
-      const first = await fetchQuota("antigravity", { source: "codexbar", force: true });
+      const first = await fetchQuota("openrouter", { source: "codexbar", force: true });
       assert.equal(first?.windows.length, 2);
       assert.equal(readdirSync(cacheDir).length, 1);
 
-      // Antigravity has no built-in fetcher, so local credentials cannot
+      // OpenRouter has no built-in fetcher, so local credentials cannot
       // satisfy the deliberate CodexBar miss.
       rmSync(bin);
       resetCodexbarState();
-      const second = await fetchQuota("antigravity", { source: "codexbar" });
+      const second = await fetchQuota("openrouter", { source: "codexbar" });
       assert.equal(second?.windows[0]?.label, "Session");
       assert.deepEqual(second?.windows, first?.windows);
       // The entry carries the time it was written, not the time it was read.
@@ -199,7 +199,7 @@ test("fetchQuota serves a second call from disk once the CLI is gone", async () 
 
       // Without the cache the same call reports the failure instead.
       setQuotaCacheDir(null);
-      const uncached = await fetchQuota("antigravity", { source: "codexbar" });
+      const uncached = await fetchQuota("openrouter", { source: "codexbar" });
       assert.ok(uncached === null || uncached.error, "expected no reading without the cache");
     });
 

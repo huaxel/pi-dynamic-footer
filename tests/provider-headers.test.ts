@@ -99,6 +99,19 @@ test("a rejected request still reports the window that rejected it", () => {
   assert.equal(sample?.observedAt, NOW);
 });
 
+test("a newer header sample clears a previous fetch error", () => {
+  clearProviderHeaderSamples();
+  recordProviderResponseHeaders(200, unifiedHeaders(), NOW);
+  const merged = mergeProviderHeaderWindows("claude", {
+    provider: "Claude",
+    error: "HTTP 429",
+    fetchedAt: NOW - HOUR,
+    windows: [],
+  })!;
+  assert.equal(merged.error, undefined);
+  assert.equal(merged.windows.length, 2);
+});
+
 test("a provider without header samples leaves its snapshot alone", () => {
   clearProviderHeaderSamples();
   recordProviderResponseHeaders(200, unifiedHeaders(), NOW);

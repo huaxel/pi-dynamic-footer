@@ -80,6 +80,53 @@ test("/footer advertises switch and treats a windowless provider as unmetered", 
   }
 });
 
+test("/usage passes a registry API key to configured extra providers", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "footer-extra-key-"));
+  const originalFetch = globalThis.fetch;
+  let authorization: string | null = null;
+  const now = Date.now();
+  try {
+    globalThis.fetch = (async (_input, init) => {
+      authorization = new Headers(init?.headers).get("authorization");
+      return Response.json({
+        usage: { windowQuotaUsed: 200, weekQuotaUsed: 6500, windowRequests: 100, weekRequests: 3000 },
+        plan: { name: "Pro", requestsPerWindow: 800, requestsPerWeek: 13000, windowHours: 5 },
+        limits: {
+          windowQuotaUsed: 200,
+          weekQuotaUsed: 6500,
+          windowResetAt: now + 3_600_000,
+          weeklyResetAt: now + 86_400_000,
+        },
+      });
+    }) as typeof fetch;
+    await withEnv(
+      { PI_CODING_AGENT_DIR: dir, PI_OBS_USAGE_SOURCE: "builtin", PI_OBS_USAGE_PROVIDERS: "openference" },
+      async () => {
+        const commands = registerHost();
+        const reports: string[] = [];
+        const ctx = {
+          hasUI: true,
+          model: undefined,
+          modelRegistry: {
+            getApiKeyForProvider: async (provider: string) =>
+              provider === "openference" ? "sk-registry" : undefined,
+          },
+          ui: { notify: (message: string) => reports.push(message) },
+        };
+        await commands.get("usage")!.handler("", ctx as never);
+        assert.equal(authorization, "Bearer sk-registry");
+        assert.match(reports.at(-1) ?? "", /Openference[^\n]*\n[\s\S]*25% used/);
+      },
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+    clearProviderHeaderSamples();
+    setQuotaCacheDir(null);
+    setProviderAliasSource(undefined);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("/usage surfaces a permanent extra-provider failure instead of stale quota", async () => {
   const dir = mkdtempSync(join(tmpdir(), "footer-extras-"));
   writeFileSync(join(dir, "auth.json"), JSON.stringify({ anthropic: { access: "test-token" } }));

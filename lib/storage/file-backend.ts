@@ -131,9 +131,14 @@ export function createFileBackend(options: FileBackendOptions): RawBackend {
         await ensureDir();
         const target = pathFor(name);
         const temp = `${target}.${process.pid}.${randomUUID()}.tmp`;
-        await writeFile(temp, content, { encoding: "utf8", mode: 0o600 });
-        await rename(temp, target);
-        await chmod(target, 0o600);
+        try {
+          await writeFile(temp, content, { encoding: "utf8", mode: 0o600 });
+          await rename(temp, target);
+          await chmod(target, 0o600);
+        } catch (error) {
+          await rm(temp, { force: true }).catch(() => undefined);
+          throw error;
+        }
       });
     },
 

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -17,7 +17,8 @@ import { createDefaultSettings, updateSetting, validateSettings, validateSetting
 import { toSettingsListItems } from "../lib/settings/tui.ts";
 import { createMemoryBackend } from "../lib/storage/memory-backend.ts";
 import { createFileBackend } from "../lib/storage/file-backend.ts";
-import { createStorage, getAgentDir } from "../lib/storage/index.ts";
+import { createStorage, getAgentDir, normalizeAgentDirEnv } from "../lib/storage/index.ts";
+import { getAgentDir as sharedGetAgentDir } from "@juanbenjumea/pi-provider-usage-fetcher/auth.ts";
 import { createMemorySettingsStorage, loadScopedSettings, projectSettingsDir, saveSettings } from "../lib/settings/index.ts";
 import { createFileStorage } from "../lib/storage/index.ts";
 import { quotaProviderKey, detectProvider, fetchQuota, setProviderAliasSource } from "../lib/quota-provider.ts";
@@ -183,11 +184,37 @@ test("file backend read waits for an un-awaited write", async () => {
   }
 });
 
+test("file backend removes its temp file when a write fails", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pi-hardening-"));
+  try {
+    const backend = createFileBackend({ dir });
+    // A directory at the target path makes rename fail after the temp write.
+    mkdirSync(join(dir, "a.json"));
+    await assert.rejects(backend.write("a.json", "value"));
+    assert.deepEqual(readdirSync(dir), ["a.json"]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("agent dir expands a leading tilde", () => {
   const saved = process.env.PI_CODING_AGENT_DIR;
   try {
     process.env.PI_CODING_AGENT_DIR = "~/custom-agent";
     assert.equal(getAgentDir(), join(homedir(), "custom-agent"));
+  } finally {
+    if (saved === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = saved;
+  }
+});
+
+test("agent dir normalization aligns local storage with the shared fetcher", () => {
+  const saved = process.env.PI_CODING_AGENT_DIR;
+  try {
+    process.env.PI_CODING_AGENT_DIR = "~/custom-agent";
+    normalizeAgentDirEnv();
+    assert.equal(getAgentDir(), join(homedir(), "custom-agent"));
+    assert.equal(sharedGetAgentDir(), join(homedir(), "custom-agent"));
   } finally {
     if (saved === undefined) delete process.env.PI_CODING_AGENT_DIR;
     else process.env.PI_CODING_AGENT_DIR = saved;

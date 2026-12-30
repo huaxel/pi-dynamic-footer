@@ -56,7 +56,12 @@ import {
 
 import { renderFooter, type FooterInput } from "./lib/footer-engine/index.js";
 
-import { createFileStorage, getDefaultObservabilityDir, type Storage } from "./lib/storage/index.js";
+import {
+  createFileStorage,
+  getDefaultObservabilityDir,
+  normalizeAgentDirEnv,
+  type Storage,
+} from "./lib/storage/index.js";
 import {
   autoUsageProviders,
   detectProvider,
@@ -119,19 +124,12 @@ function logProviderHeaders(status: number, headers: Record<string, string> | un
   }
 }
 
-interface TurnRecord {
-  inputTokens: number;
-  outputTokens: number;
-  cost: number;
-  durationMs: number;
-  tps: number;
-  model: string;
-}
-
 interface SessionState {
   startTime: number;
-  /** Turns completed during this extension session only. */
-  turns: TurnRecord[];
+  totalInputTokens: number;
+  totalOutputTokens: number;
+  totalCost: number;
+  lastTurnTps: number;
   currentTurnStartTime: number | null;
   currentTurnFirstTokenTime: number | null;
   currentTurnUpdateCount: number;
@@ -192,6 +190,8 @@ function supportsFastMode(ctx: ExtensionContext): boolean {
 /* ───── Extension ───── */
 
 export default function (pi: ExtensionAPI) {
+  // Keep local storage and the shared fetcher reading the same agent dir.
+  normalizeAgentDirEnv();
   const storage: Storage = createFileStorage({
     dir: getDefaultObservabilityDir(),
   });
@@ -230,7 +230,10 @@ export default function (pi: ExtensionAPI) {
 
   const state: SessionState = {
     startTime: Date.now(),
-    turns: [],
+    totalInputTokens: 0,
+    totalOutputTokens: 0,
+    totalCost: 0,
+    lastTurnTps: 0,
     currentTurnStartTime: null,
     currentTurnFirstTokenTime: null,
     currentTurnUpdateCount: 0,
@@ -288,16 +291,20 @@ export default function (pi: ExtensionAPI) {
 
   /** The registry credential for providers that require one to be passed in. */
   async function providerApiKey(ctx: ExtensionContext, provider: string): Promise<string | undefined> {
-    if (provider !== "umans" && provider !== "openference") return undefined;
-    try {
-      const registry = (ctx as ExtensionContext & { modelRegistry?: ModelRegistryLike }).modelRegistry;
-      const resolved = await registry?.getApiKeyForProvider?.(provider);
-      const key = typeof resolved === "string" ? resolved.trim() : "";
-      return key || undefined;
-    } catch {
-      // The fetcher will fall back to environment/auth.json credentials.
-      return undefined;
+    const canonical = detectProvider(provider) ?? provider.trim().toLowerCase();
+    if (canonical !== "umans" && canonical !== "openference") return undefined;
+    const registry = (ctx as ExtensionContext & { modelRegistry?: ModelRegistryLike }).modelRegistry;
+    const candidates = provider.trim().toLowerCase() === canonical ? [provider] : [provider, canonical];
+    for (const candidate of candidates) {
+      try {
+        const resolved = await registry?.getApiKeyForProvider?.(candidate);
+        const key = typeof resolved === "string" ? resolved.trim() : "";
+        if (key) return key;
+      } catch {
+        // The fetcher will fall back to environment/auth.json credentials.
+      }
     }
+    return undefined;
   }
 
   /** A malformed or missing auth store must not break the footer refresh. */
@@ -374,8 +381,12 @@ export default function (pi: ExtensionAPI) {
       if (extras.length === 0) {
         if (epoch === quotaEpoch) state.extraQuotaUsage = [];
       } else {
+        const explicit = extrasRequestedExplicitly();
         const settled = await Promise.allSettled(
-          extras.map((key) => readQuota(key, { force, explicit: extrasRequestedExplicitly() })),
+          extras.map(async (key) => {
+            const apiKey = await providerApiKey(ctx, key);
+            return readQuota(key, { force, explicit, apiKey });
+          }),
         );
         if (epoch === quotaEpoch) applyExtraResults(extras, settled);
       }
@@ -389,7 +400,12 @@ export default function (pi: ExtensionAPI) {
     // An explicit list is a request, so CodexBar is asked even for providers it
     // is not watching; auto-detected ones only use it when it already is.
     const extraOptions = { force, explicit: extrasRequestedExplicitly() };
-    const extraResults = Promise.allSettled(extras.map((key) => readQuota(key, extraOptions)));
+    const extraResults = Promise.allSettled(
+      extras.map(async (key) => {
+        const apiKey = await providerApiKey(ctx, key);
+        return readQuota(key, { ...extraOptions, apiKey });
+      }),
+    );
 
     try {
       const snapshot = await readQuota(provider, { apiKey, force });
@@ -418,7 +434,10 @@ export default function (pi: ExtensionAPI) {
 
   pi.on("session_start", async (_event, ctx) => {
     state.startTime = Date.now();
-    state.turns = [];
+    state.totalInputTokens = 0;
+    state.totalOutputTokens = 0;
+    state.totalCost = 0;
+    state.lastTurnTps = 0;
     state.currentTurnStartTime = null;
     state.currentTurnFirstTokenTime = null;
     state.currentTurnUpdateCount = 0;
@@ -610,22 +629,15 @@ export default function (pi: ExtensionAPI) {
     const safeInputTokens = Number.isFinite(inputTokens) ? Math.max(0, inputTokens) : 0;
     const safeOutputTokens = Number.isFinite(outputTokens) ? Math.max(0, outputTokens) : 0;
     const safeCost = Number.isFinite(cost) ? Math.max(0, cost) : 0;
-    const safeTurnDuration = Number.isFinite(turnDuration) ? Math.max(0, turnDuration) : 0;
     const safeGenDuration = Number.isFinite(genDuration) ? Math.max(0, genDuration) : 0;
     // tok/s reflects generation speed (first token → end), not wall-clock
     // turn time, so it isn't dragged down by TTFT/prefill/thinking.
     const tps = safeGenDuration > 0 ? safeOutputTokens / (safeGenDuration / 1000) : 0;
 
-    const record: TurnRecord = {
-      inputTokens: safeInputTokens,
-      outputTokens: safeOutputTokens,
-      cost: safeCost,
-      durationMs: safeTurnDuration,
-      tps,
-      model: ctx.model?.id ?? completedMessage?.model ?? "unknown",
-    };
-
-    state.turns.push(record);
+    state.totalInputTokens += safeInputTokens;
+    state.totalOutputTokens += safeOutputTokens;
+    state.totalCost += safeCost;
+    state.lastTurnTps = tps;
     state.isStreaming = false;
     state.currentTurnStartTime = null;
     state.currentTurnFirstTokenTime = null;
@@ -765,17 +777,6 @@ export default function (pi: ExtensionAPI) {
         },
         invalidate() {},
         render(width: number): string[] {
-          let totalIn = 0;
-          let totalOut = 0;
-          let totalCost = 0;
-          for (const t of state.turns) {
-            totalIn += t.inputTokens;
-            totalOut += t.outputTokens;
-            totalCost += t.cost;
-          }
-
-          const lastTurnTps = state.turns.length > 0 ? state.turns[state.turns.length - 1]!.tps : 0;
-
           const input: FooterInput = {
             model: ctx.model?.id ?? "no-model",
             provider: ctx.model?.provider ?? null,
@@ -788,10 +789,10 @@ export default function (pi: ExtensionAPI) {
             currentTurnOutputTokens: state.currentTurnOutputTokens,
             totalCacheRead: state.totalCacheRead,
             turnNumber: state.turnNumber,
-            lastTurnTps,
-            totalInputTokens: totalIn,
-            totalOutputTokens: totalOut,
-            totalCost,
+            lastTurnTps: state.lastTurnTps,
+            totalInputTokens: state.totalInputTokens,
+            totalOutputTokens: state.totalOutputTokens,
+            totalCost: state.totalCost,
             fastModeSupported: state.fastModeSupported,
             fastModeEnabled: state.fastModeEnabled,
             serviceTier: state.serviceTier,
@@ -979,7 +980,10 @@ export default function (pi: ExtensionAPI) {
   }
 
   async function handleToggle(_args: string, ctx: ExtensionCommandContext): Promise<void> {
-      if (ctx.mode !== "tui") return;
+      if (ctx.mode !== "tui") {
+        ctx.ui.notify("Footer toggle requires interactive mode", "error");
+        return;
+      }
       state.footerEnabled = !state.footerEnabled;
       // Persist before reporting: the toggle already happened, so a failed save
       // must not look like the command did nothing.
@@ -995,12 +999,15 @@ export default function (pi: ExtensionAPI) {
         ctx.ui.notify("Observability footer enabled", "info");
       } else {
         teardownFooter(ctx);
-        ctx.ui.notify("Observability footer disabled", "info");
+        ctx.ui.notify("Observability footer disabled (default footer restored)", "info");
       }
   }
 
   async function handleTogglePath(_args: string, ctx: ExtensionCommandContext): Promise<void> {
-      if (ctx.mode !== "tui") return;
+      if (ctx.mode !== "tui") {
+        ctx.ui.notify("Footer path toggle requires interactive mode", "error");
+        return;
+      }
       state.settings = {
         ...state.settings,
         showFullPath: state.settings.showFullPath !== true,

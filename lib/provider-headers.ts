@@ -89,5 +89,9 @@ export function mergeProviderHeaderWindows(
   for (const [label, window] of fresh) {
     if (!replaced.has(label)) windows.push(window);
   }
-  return { ...snapshot, windows };
+  // A valid header observation supersedes the previous fetch failure; keeping
+  // the old error makes `/usage` report unavailable alongside real windows and
+  // causes automatic extras to be filtered out.
+  const { error: _error, ...rest } = snapshot;
+  return { ...rest, windows };
 }

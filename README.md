@@ -13,7 +13,7 @@ pi install npm:@juanbenjumea/pi-dynamic-footer
 | Command | Action |
 |---|---|
 | `/footer`, `/footer menu` | Open the action menu |
-| `/footer toggle` | Show or hide the footer (persisted) |
+| `/footer toggle` | Enable or disable the custom footer; disabling restores pi's default footer (persisted) |
 | `/footer path` | Toggle folder name / full path (persisted) |
 | `/footer settings` | Configure segments, presets, and context thresholds |
 | `/footer switch <query>` | Switch to the matching model with the most quota left |
@@ -38,13 +38,13 @@ Context thresholds default to 70% (expert) and 85% (warning). Expert cannot exce
 
 By default the footer shows quota for the active model's provider only.
 
-Built-in providers: Claude, OpenAI Codex, OpenCode Go, ClinePass, Umans, GitHub Copilot, Google Gemini, Kimi Coding, Synthetic, z.ai/GLM, Cursor, CommandCode, Openference, dl, Vercel AI Gateway. The dl bar reads the key written by `dl login` (or `DL_API_KEY`) and shows the weekly shared budget; the Vercel bar reads `GET /v1/credits` and shows the Token Pass and 5-hour windows. Other providers (OpenRouter, DeepSeek, xAI, MiniMax, and more) are read through [CodexBar](#codexbar) when it is installed.
+Built-in providers: Claude, OpenAI Codex, OpenCode Go, ClinePass, Umans, GitHub Copilot, Google Gemini, Kimi Coding, Synthetic, z.ai/GLM, Cursor, CommandCode, Openference, dl, Vercel AI Gateway, Antigravity, Fireworks, OpenDesign, RouterPlus. The dl bar reads the key written by `dl login` (or `DL_API_KEY`) and shows the weekly shared budget; the Vercel bar reads `GET /v1/credits` and shows the Token Pass and 5-hour windows. Other providers (OpenRouter, DeepSeek, xAI, MiniMax, and more) are read through [CodexBar](#codexbar) when it is installed.
 
 Credentials come from pi's `auth.json` or each provider's documented environment variables. dl reads `${XDG_CONFIG_HOME:-~/.config}/directionallylocal/dl-key.json` or `DL_API_KEY` (optional `DL_BASE_URL`); Vercel AI Gateway reads its `auth.json` entry, `AI_GATEWAY_API_KEY`, or `VERCEL_OIDC_TOKEN`. Cursor and CommandCode need a browser session cookie in `<agent dir>/quota-sessions.json` (override with `PI_QUOTA_SESSIONS_FILE`). OpenCode Go account rotation is provided by [`@juanbenjumea/pi-multi-opencode-go`](https://www.npmjs.com/package/@juanbenjumea/pi-multi-opencode-go).
 
 If a provider's latest response carries newer quota data than the last poll, the footer uses it (currently Anthropic, for claude.ai logins). When a window is being used faster than it resets, the bar shows the projected time until it runs out: `Week━━─75% ↻ 84h ▼28h`.
 
-Windows at 0% are hidden unless all of a provider's windows are at 0%. A failed fetch shows the error, e.g. `mistral HTTP 401`.
+Windows at 0% are hidden unless all of a provider's windows are at 0%. A failed fetch shows the error, e.g. `mistral auth-expired`.
 
 Quota refreshes every five minutes. After a rate limit (HTTP 429), timeout, or server error, the next refresh for that provider waits 10, then 20, then 30 minutes; a successful reading resets this.
 

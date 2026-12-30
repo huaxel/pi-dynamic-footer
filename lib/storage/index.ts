@@ -37,6 +37,18 @@ export function getDefaultObservabilityDir(): string {
   return join(getAgentDir(), "observability");
 }
 
+/**
+ * Make PI_CODING_AGENT_DIR one resolved path for every consumer. The shared
+ * usage fetcher resolves the env var literally, so a tilde path must be
+ * expanded here before auth.json and settings disagree about where it lives.
+ */
+export function normalizeAgentDirEnv(): void {
+  const configured = process.env.PI_CODING_AGENT_DIR;
+  if (!configured) return;
+  const resolved = getAgentDir();
+  if (resolved !== configured) process.env.PI_CODING_AGENT_DIR = resolved;
+}
+
 export function createFileStorage(options: { dir: string }): Storage {
   const backend = createFileBackend(options);
   return createStorage(backend);
