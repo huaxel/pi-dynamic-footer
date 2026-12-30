@@ -30,6 +30,38 @@ export function createFileBackend(options: FileBackendOptions): RawBackend {
     ensured = true;
   }
 
+  async function recoverStaleLock(lockPath: string, ownerPath: string): Promise<void> {
+    const recoveryPath = `${lockPath}.recover`;
+    try {
+      await mkdir(recoveryPath);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      // A previous recoverer may have crashed; clear its guard only after the
+      // same stale window so live recoverers remain serialized.
+      try {
+        const guard = await stat(recoveryPath);
+        if (Date.now() - guard.mtimeMs > LOCK_TIMEOUT_MS) {
+          await rm(recoveryPath, { recursive: true, force: true });
+        }
+      } catch {
+        // The guard may have been released.
+      }
+      return;
+    }
+
+    try {
+      const heartbeatPath = join(lockPath, "owner");
+      const current = await stat(heartbeatPath).catch(() => stat(lockPath));
+      if (Date.now() - current.mtimeMs > LOCK_TIMEOUT_MS) {
+        await rm(lockPath, { recursive: true, force: true });
+      }
+    } catch {
+      // The lock may have been released between the age check and recovery.
+    } finally {
+      await rm(recoveryPath, { recursive: true, force: true }).catch(() => undefined);
+    }
+  }
+
   async function withFileLock<T>(name: string, operation: () => Promise<T>): Promise<T> {
     const lockPath = `${pathFor(name)}.lock`;
     const ownerPath = join(lockPath, "owner");
@@ -55,12 +87,9 @@ export function createFileBackend(options: FileBackendOptions): RawBackend {
           const heartbeatStat = await stat(heartbeatPath).catch(() => stat(lockPath));
           const age = Date.now() - heartbeatStat.mtimeMs;
           if (age > LOCK_TIMEOUT_MS) {
-            // Re-check immediately before removing: another waiter may have
-            // already replaced the stale lock with a fresh one.
-            const current = await stat(heartbeatPath).catch(() => stat(lockPath));
-            if (Date.now() - current.mtimeMs > LOCK_TIMEOUT_MS) {
-              await rm(lockPath, { recursive: true, force: true });
-            }
+            // Serialize recovery: two waiters must not both remove the lock, or
+            // the second removal can delete the fresh lock created by the first.
+            await recoverStaleLock(lockPath, heartbeatPath);
           }
         } catch {
           // The lock may have been released between stat and cleanup.

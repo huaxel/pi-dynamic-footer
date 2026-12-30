@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -179,6 +179,31 @@ test("file backend read waits for an un-awaited write", async () => {
     const pending = backend.write("a.json", "value");
     assert.equal(await backend.read("a.json"), "value");
     await pending;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("file backend recovers a stale lock once across concurrent writers", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pi-hardening-"));
+  try {
+    const lockPath = join(dir, "a.json.lock");
+    mkdirSync(lockPath);
+    const ownerPath = join(lockPath, "owner");
+    writeFileSync(ownerPath, "dead-owner");
+    const stale = new Date(Date.now() - 60_000);
+    utimesSync(ownerPath, stale, stale);
+
+    const first = createFileBackend({ dir });
+    const second = createFileBackend({ dir });
+    await Promise.all([
+      first.write("a.json", "one"),
+      second.write("a.json", "two"),
+    ]);
+    assert.equal(existsSync(lockPath), false);
+    assert.equal(existsSync(`${lockPath}.recover`), false);
+    assert.ok(["one", "two"].includes(await first.read("a.json") ?? ""));
+    assert.deepEqual(readdirSync(dir), ["a.json"]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
