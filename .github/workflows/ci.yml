@@ -23,6 +23,8 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
-      # Same check the release runs, so a version bump without a changelog
-      # section fails on the push rather than at publish time.
+      # Same checks the release runs, so a version bump without a changelog
+      # section or an overlong release-note section fails on the push rather
+      # than at publish time.
       - run: node scripts/check-changelog.mjs
+      - run: npm run check:release-notes
