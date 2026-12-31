@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.11.2] - 2026-12-31
+
+### Changed
+
+- Update Pi host dev dependencies to 1.12.0 so the release audit no longer flags vulnerable transitive packages.
+
 ## [0.11.1] - 2026-12-31
 
 ### Fixed
