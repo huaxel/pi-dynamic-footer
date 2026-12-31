@@ -36,7 +36,7 @@ Context thresholds default to 70% (expert) and 85% (warning). Expert cannot exce
 
 ## Quota bars
 
-By default the footer shows quota for the active model's provider only.
+By default the footer shows quota for the active model's provider only. When the active model is virtual (for example a blended pool), the provider segment and quota bar follow the physical provider that answered the latest response.
 
 Built-in providers: Claude, OpenAI Codex, OpenCode Go, ClinePass, Umans, GitHub Copilot, Google Gemini, Kimi Coding, Mistral Vibe, Grok, Synthetic, z.ai/GLM, Cursor, CommandCode, Openference, dl, Vercel AI Gateway, Antigravity, Fireworks, OpenDesign, RouterPlus. The dl bar reads the key written by `dl login` (or `DL_API_KEY`) and shows the weekly shared budget; the Vercel bar reads `GET /v1/credits` and shows the Token Pass and 5-hour windows. Other providers (OpenRouter, DeepSeek, MiniMax, and more) are read through [CodexBar](#codexbar) when it is installed.
 

@@ -189,6 +189,32 @@ function supportsFastMode(ctx: ExtensionContext): boolean {
 
 /* ───── Extension ───── */
 
+/**
+ * Provider serving the current selection. For a virtual model (for example a
+ * blended pool) the selection's own provider is the router, so the provider of
+ * the latest successful assistant response is used instead; its quota is what
+ * the bar must read.
+ */
+export function resolveActiveRoute(
+  ctx: Pick<ExtensionContext, "model" | "sessionManager">,
+): { provider: string | null; model: string | null } {
+  const model = ctx.model;
+  if (!model) return { provider: null, model: null };
+  if (model.api !== "pi-virtual") return { provider: model.provider ?? null, model: model.id ?? null };
+  const branch = ctx.sessionManager?.getBranch?.() ?? [];
+  for (let index = branch.length - 1; index >= 0; index--) {
+    const entry = branch[index];
+    if (!entry || entry.type !== "message") continue;
+    const message = entry.message as { role?: unknown; provider?: unknown; model?: unknown; stopReason?: unknown } | undefined;
+    if (!message || message.role !== "assistant") continue;
+    if (message.stopReason === "error" || message.stopReason === "aborted") continue;
+    if (typeof message.provider === "string" && message.provider) {
+      return { provider: message.provider, model: model.id ?? null };
+    }
+  }
+  return { provider: null, model: model.id ?? null };
+}
+
 export default function (pi: ExtensionAPI) {
   // Keep local storage and the shared fetcher reading the same agent dir.
   normalizeAgentDirEnv();
@@ -367,9 +393,12 @@ export default function (pi: ExtensionAPI) {
 
   async function refreshQuota(
     ctx: ExtensionContext,
-    options: { force?: boolean } = {},
+    options: { force?: boolean; provider?: string | null } = {},
   ): Promise<void> {
-    const provider = ctx.model?.provider?.trim() || null;
+    const provider =
+      options.provider !== undefined
+        ? options.provider?.trim() || null
+        : resolveActiveRoute(ctx).provider;
     const force = options.force === true;
     const epoch = ++quotaEpoch;
 
@@ -516,6 +545,20 @@ export default function (pi: ExtensionAPI) {
     state.quotaUsage = null;
     requestFooterRender();
     void refreshQuota(ctx);
+  });
+
+  pi.on("message_end", async (event, ctx) => {
+    const message = event.message;
+    if (!message || message.role !== "assistant") return;
+    if (message.stopReason === "error" || message.stopReason === "aborted") return;
+    if (ctx.model?.api !== "pi-virtual") return;
+    // A virtual model routes each request to a physical provider; use the one
+    // that answered so the provider segment and quota bar follow the route.
+    const provider = message.provider;
+    if (!provider || provider === resolveActiveRoute(ctx).provider) return;
+    state.quotaUsage = null;
+    requestFooterRender();
+    void refreshQuota(ctx, { provider });
   });
 
   pi.on("before_provider_request", async (event, ctx) => {
@@ -777,9 +820,10 @@ export default function (pi: ExtensionAPI) {
         },
         invalidate() {},
         render(width: number): string[] {
+          const route = resolveActiveRoute(ctx);
           const input: FooterInput = {
             model: ctx.model?.id ?? "no-model",
-            provider: ctx.model?.provider ?? null,
+            provider: route.provider,
             thinkingLevel: pi.getThinkingLevel(),
             runtimeMs: Date.now() - state.startTime,
             isStreaming: state.isStreaming,

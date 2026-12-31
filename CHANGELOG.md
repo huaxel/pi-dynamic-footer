@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.11.1] - 2026-12-31
+
+### Fixed
+
+- With a virtual model such as a blended provider pool selected, the provider segment and quota bar now follow the physical provider that answered the latest response instead of the router id. The bar refreshes when a response arrives from a different provider.
+
 ## [0.11.0] - 2026-12-30
 
 ### Fixed
